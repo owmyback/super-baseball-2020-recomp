@@ -6,8 +6,10 @@
  *   $1043C0, $1043C4  the visitors' and home team: +$35 bit 7 the computer plays it, +$48.w the
  *            team (0-11), +$4E its plate appearances
  *   $1043A0  the batter: +$35 bit 4 his result is in
- *   $1080A2  bit 0 demo, bit 3 a saved game is being restored, bit 4 World Series, bit 7 two players
- *   $10809B  bit 2 a bunt; $1080B2 the bases: bits 2, 4, 6 a runner on first, second, third
+ *   $1000A2  bit 0 demo, bit 3 a saved game is being restored, bit 4 World Series, bit 7 two players
+ *   $10009B  bit 2 a bunt
+ *   $1000B2  the bases: bits 2, 4, 6 a runner on first, second, third; bits 1, 3, 5, 7 one running
+ *            from home (the batter), first, second, third
  *   $105BCC  wins and losses (BCD), two bytes per team of the league; $105BD9 2 = World Series;
  *            $105BDB the player's team in the league
  *   $106D23  who is in the shop: 0 visitors, 1 home
@@ -29,10 +31,10 @@
 #define TEAM_A     0x1043C0u
 #define TEAM_B     0x1043C4u
 #define BATTER     0x1043A0u
-#define MODE       0x1080A2u
-#define PLAY       0x10809Bu
-#define BALL_STATE 0x10809Au           /* bit 7: the ball was hit into play */
-#define BASES      0x1080B2u
+#define MODE       0x1000A2u          /* the game's (-$7F5E,A5) and so on, A5 = $108000 */
+#define PLAY       0x10009Bu
+#define BASES      0x1000B2u
+#define BATTER_RUNS 0x02                /* in BASES */
 #define LEAGUE     0x105BD9u
 #define LEAGUE_ME  0x105BDBu
 #define WON_LOST   0x105BCCu
@@ -50,6 +52,7 @@ static long s_frame;
 static long long s_when[ACH_END];
 static uint8_t s_sent[ACH_END];               /* told the launcher this session */
 static int s_new_game, s_score_a, s_score_b;
+static int s_batter_ran;                      /* since the pitch: the ball was put in play */
 static uint32_t s_batters[32];
 static struct { int valid; int32_t x, y, z, dx, dy, dz; int16_t gravity, drag; uint16_t lift; } s_flight;
 
@@ -264,6 +267,7 @@ static void hook(uint32_t addr, void *user) {
     switch (addr) {
     case H_PITCH:
         s_flight.valid = 0;
+        s_batter_ran = 0;
         feed(AE_PITCH, fielding(), half(), rd8(t + 0x42), 0, 0);
         break;
     case H_SIDE_OUT: feed(AE_SIDE_RETIRED, fielding(), 0, 0, 0, 0); break;
@@ -285,18 +289,24 @@ static void hook(uint32_t addr, void *user) {
         if (ret_addr() == 0x49B8) feed(AE_ZONE_HR, batting(), CPU.d[0] & 0xFF, 0, 0, 0);
         break;
     case H_FIELD_MONEY:               /* D0 the fielders' reward (BCD), from $4608 for a catch: $800, $1000
-                                         a jumping one ($1080A7 bit 6), $1500 a diving one (bit 7) */
+                                         a jumping one ($1000A7 bit 6), $1500 a diving one (bit 7) */
         if (s_log > 2) fprintf(stderr, "[ach] f%ld fielders get $%X (from $%X)\n", s_frame, (unsigned)(CPU.d[0] & 0xFFFF), (unsigned)ret_addr());
         if (ret_addr() == 0x460E && (CPU.d[0] & 0xFFFF) == 0x1000)
             feed(AE_JUMP_CATCH, fielding(), was_going_out(), 0, 0, 0);
         break;
     case H_BAT_MONEY: {               /* D0 the batters' reward, from $7990 for a runner safe at a base */
-        /* A runner (not the batter) safe at the next base with the ball not hit is a stolen base:
-         * $200 when he goes on the pitch; when he breaks early and the pitcher throws there
-         * instead, the reward for the base ($300 second, $500 third, $800 home) */
+        /* A runner (not the batter) safe at the next base with the ball not put in play is a
+         * stolen base: $200 when he goes on the pitch; the reward for the base ($300 second, $500
+         * third, $800 home) when the play goes live with him running (a ball he goes on, a throw
+         * to the base). The ball is in play once the batter runs: the game's own flags for a live
+         * ball are the same for both. */
         unsigned money = CPU.d[0] & 0xFFFF;
+        if (rd8(BASES) & BATTER_RUNS) s_batter_ran = 1;
+        if (s_log > 2 && ret_addr() == 0x7996)
+            fprintf(stderr, "[ach] f%ld a runner gets $%X (%s, the batter %s)\n", s_frame, money,
+                    CPU.a[4] == rd32(BATTER) ? "the batter" : "not the batter", s_batter_ran ? "ran" : "didn't run");
         if (ret_addr() == 0x7996 && money &&
-            (money == 0x200 || (!(rd8(BALL_STATE) & 0x80) && CPU.a[4] != rd32(BATTER))))
+            (money == 0x200 || (!s_batter_ran && CPU.a[4] != rd32(BATTER))))
             feed(AE_STEAL, batting(), 0, 0, 0, 0);
         break;
     }
@@ -351,6 +361,7 @@ void achievements_frame(long frame) {
     if (!s_ach.in_game) return;
     uint32_t t = task();
     if (!t) return;
+    if (rd8(BASES) & BATTER_RUNS) s_batter_ran = 1;
     int a = rd8(t + 0x44), b = rd8(t + 0x45);
     if (a != s_score_a || b != s_score_b) {
         s_score_a = a; s_score_b = b;

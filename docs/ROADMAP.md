@@ -134,6 +134,9 @@ Done as follows:
   once, the table, the next opponent, the next game. Checked for each way a game ends (home
   ahead after the top of the 9th, visitors ahead after the bottom, a walk-off in the 9th and the
   10th), quitting during GAME SET and during the next game's first half-inning.
+- Achievements' RAM flags (fixed 2026-12-06): `(-$7F5E,A5)` and its neighbours are `$1000xx`
+  (A5 = `$108000`), not `$1080xx`. The demo, two-player and bunt checks now read the game's
+  flags; a stolen base is one where the batter didn't run on the pitch.
 
 ## Phase 4 - renderer (done, 2026-12-06)
 - A frame renderer from the sprite list (SCB1-4, fix map, palettes), GPU-drawn, pixel-identical to

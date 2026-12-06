@@ -62,8 +62,8 @@ RAM, and turns both into events for the rules in `src/ach_logic.c` (pure C, test
 | Side retired | `$51EA` (the third out's strikeout comes just after) |
 | At-bat result in D0 (1 K, 2 out, 3-5 single-triple, 6 HR, 7 HBP, 8 walk) | `$A9D6` (unless the batter has one), `$A9FC`; from `$79CE` (the batter-runner reached a base) a 6 is an inside-the-park HR |
 | Runs in D0 | `$EFA8`; from `$49B2`, a home run through the zone |
-| Fielders' reward in D0 | `$E7C2`; from `$4608` a catch: $800, $1000 jumping (`$1080A7` bit 6), $1500 diving (bit 7) |
-| Batters' reward in D0 | `$E7D8`; from `$7990` a runner safe at a base: the batter from `$7910` ($300 first, $500 second, $800 third, $3000 home) once the ball is hit (`$10809A` bit 7); another runner $200 when he steals on the pitch, or from `$7918` ($300 second, $500 third, $800 home) when `$1080A6` bit 6 is set: the ball was hit, or the pitcher threw to the base he ran for (`$C9B4`). A stolen base: a runner, not the batter, safe while the ball isn't hit |
+| Fielders' reward in D0 | `$E7C2`; from `$4608` a catch: $800, $1000 jumping (`$1000A7` bit 6), $1500 diving (bit 7) |
+| Batters' reward in D0 | `$E7D8`; from `$7990` a runner safe at a base: the batter from `$7910` ($300 first, $500 second, $800 third, $3000 home) when the ball is live (`$10009A` bit 7); another runner $200 when he steals on the pitch, or from `$7918` ($300 second, $500 third, $800 home) when `$1000A6` bit 6 is set: the play went live, at contact or with a runner going (`$4434`), or a throw to the base (`$C9B4`). A stolen base: a runner, not the batter, safe while the batter hasn't run on that pitch (`$1000B2` bit 1, the batter-runner); the game's live-ball flags are the same for a hit and a steal |
 | Upgrade bought (A4+$7E: 0-2 armor, 3 robot) | `$1764A`, after the money is taken; `$106D23` the buyer |
 | Pennant | `$18F28` (first in the league's ranking) |
 | Game over | `$106A`, the main state the game sets when it ends |
@@ -71,8 +71,9 @@ RAM, and turns both into events for the rules in `src/ach_logic.c` (pure C, test
 
 RAM: the game task at `$1043C8` (+$40 strikes, +$41 balls, +$42 outs, +$43 half inning, +$44/+$45
 visitors'/home runs); the teams at `$1043C0`/`$1043C4` (+$35 bit 7 the computer's, +$48 team
-0-11, +$4E plate appearances); the batter at `$1043A0`; `$1080A2` (bit 0 demo, bit 3 restoring,
-bit 7 two players); the league at `$105BA8` (games played, 6x6), `$105BCC` (won/lost, BCD),
+0-11, +$4E plate appearances); the batter at `$1043A0`; `$1000A2` (bit 0 demo, bit 3 restoring,
+bit 4 World Series, bit 7 two players); `$10009B` bit 2 a bunt; the bases at `$1000B2` (bits 2, 4,
+6 a runner on first, second, third; bits 1, 3, 5, 7 one running from home, first, second, third); the league at `$105BA8` (games played, 6x6), `$105BCC` (won/lost, BCD),
 `$105BD9` (2: World Series), `$105BDB` (your team in it).
 
 **Robbed**: the field's tiles (`$68C40`, kinds at `$7B260`, read as `$BEFC` does) mark the Home
