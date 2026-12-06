@@ -44,6 +44,17 @@
       "defaults": { "language": "english" }
     },
     {
+      "id": "achievement_popups",
+      "label": "Achievement Pop-ups",
+      "group": "Game",
+      "help": "The game's own pop-up when you earn an achievement. When RecompLauncher shows its own, the game's stay off either way; achievements are counted all the same.",
+      "choices": [
+        { "label": "On", "set": { "achievement_popups": "1" } },
+        { "label": "Off", "set": { "achievement_popups": "0" } }
+      ],
+      "defaults": { "achievement_popups": "1" }
+    },
+    {
       "id": "fullscreen",
       "label": "Window Mode",
       "group": "Display",
