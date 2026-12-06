@@ -64,7 +64,7 @@ index feeaf77..bdae6b1 100644
  }
  /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
 diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
-index 1ec5485..6f8949a 100644
+index 1ec5485..b58028f 100644
 --- a/include/neogeorecomp/neogeo.h
 +++ b/include/neogeorecomp/neogeo.h
 @@ -11,6 +11,7 @@
@@ -75,7 +75,7 @@ index 1ec5485..6f8949a 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -65,6 +66,96 @@ enum {
+@@ -65,6 +66,105 @@ enum {
  int ng_main(int argc, char **argv, const ng_game_t *game,
              const ng_func_entry_t *funcs, size_t nfuncs);
  
@@ -101,6 +101,15 @@ index 1ec5485..6f8949a 100644
 +/* Called each frame with the input about to be used (window or --input
 + * script), which it may change: test players, recorded input. */
 +void ng_set_input_hook(void (*fn)(long frame, ng_input_t *in, void *user), void *user);
++
++/* Code hooks: fn(addr, user) runs each time control arrives at `addr` by a
++ * call, jump, return or exception return (a routine's start, or the
++ * instruction after a call), before the code there runs. CPU (cpu.h) holds
++ * the registers; read memory with bus_peek16() or bus_wram(). For ports
++ * that watch the game: achievements, statistics. Addresses in
++ * $000000-$1FFFFF, at most 64 hooks; returns 0 when it can't add one. */
++typedef void (*ng_code_hook_fn)(uint32_t addr, void *user);
++int ng_add_code_hook(uint32_t addr, ng_code_hook_fn fn, void *user);
 +
 +/* A Neo Geo CD disc, read by the game's own code (CHD, CUE/BIN...): the
 + * toolkit only needs files from the data track and audio frames. */
@@ -1009,7 +1018,7 @@ index 0000000..81d92c2
 +
 +int cdda_playing_track(void) { return s_playing ? s_track : 0; }
 diff --git a/src/exec.c b/src/exec.c
-index 1599c91..4cdffdc 100644
+index 1599c91..dda34d6 100644
 --- a/src/exec.c
 +++ b/src/exec.c
 @@ -15,6 +15,10 @@
@@ -1023,7 +1032,7 @@ index 1599c91..4cdffdc 100644
   */
  #include "ng_internal.h"
  #include <neogeorecomp/bus.h>
-@@ -32,6 +36,19 @@ uint64_t exec_native_blocks, exec_interp_instrs;
+@@ -32,9 +36,48 @@ uint64_t exec_native_blocks, exec_interp_instrs;
  static ng_func_t *s_tab_fixed;     /* $000000-$0FFFFF */
  static ng_func_t *s_tab_bank;      /* $200000-$2FFFFF */
  static ng_func_t *s_tab_bios;      /* $C00000-$C1FFFF */
@@ -1043,7 +1052,36 @@ index 1599c91..4cdffdc 100644
  static int s_interp_only;
  static int s_in_musashi;
  
-@@ -75,10 +92,22 @@ static inline ng_func_t lookup(uint32_t a) {
++/* ---- code hooks (ng_add_code_hook) ----
++ * One bit per word of $000000-$1FFFFF says an address has hooks, so the
++ * dispatcher's check costs a load and a shift when it hasn't. */
++#define HOOK_MAX 64
++static struct { uint32_t addr; ng_code_hook_fn fn; void *user; } s_hooks[HOOK_MAX];
++static int s_nhooks;
++static uint8_t s_hook_bits[0x200000 / 16];
++
++static inline int hooked(uint32_t pc) {
++    return s_nhooks && pc < 0x200000 && (s_hook_bits[pc >> 4] >> ((pc >> 1) & 7) & 1);
++}
++
++static void run_hooks(uint32_t pc) {
++    for (int i = 0; i < s_nhooks; i++)
++        if (s_hooks[i].addr == pc) s_hooks[i].fn(pc, s_hooks[i].user);
++}
++
++int ng_add_code_hook(uint32_t addr, ng_code_hook_fn fn, void *user) {
++    addr &= 0xFFFFFE;
++    if (!fn || addr >= 0x200000 || s_nhooks == HOOK_MAX) return 0;
++    s_hooks[s_nhooks].addr = addr; s_hooks[s_nhooks].fn = fn; s_hooks[s_nhooks].user = user;
++    s_nhooks++;
++    s_hook_bits[addr >> 4] |= (uint8_t)(1 << ((addr >> 1) & 7));
++    return 1;
++}
++
+ /* --verify: see run_verified(). */
+ static int s_verify;
+ static uint64_t s_verify_blocks, s_verify_fails;
+@@ -75,10 +118,22 @@ static inline ng_func_t lookup(uint32_t a) {
      return s ? *s : NULL;
  }
  
@@ -1066,12 +1104,12 @@ index 1599c91..4cdffdc 100644
      s_miss_seen = (uint8_t *)calloc(0x110000 / 8, 1);   /* one bit per word of the three regions */
      s_interp_only = interp_only;
      for (size_t i = 0; i < nfuncs; i++) {
-@@ -188,12 +217,20 @@ static void profile_print(void) {
+@@ -188,12 +243,21 @@ static void profile_print(void) {
  
  static void interpret(void) {
      to_musashi();
 -    if (s_interp_only) {
-+    if (s_interp_only && !s_hle_any) {
++    if (s_interp_only && !s_hle_any && !s_nhooks) {
          while (ng_cycles < ng_next_event && !mus_stopped()) {
              int64_t budget = ng_next_event - ng_cycles;
              if (budget > 100000) budget = 100000;
@@ -1083,21 +1121,22 @@ index 1599c91..4cdffdc 100644
 +        while (ng_cycles < ng_next_event && !mus_stopped()) {
 +            ng_cycles += m68k_execute(1);
 +            exec_interp_instrs++;
-+            if (hle_lookup(m68k_get_reg(NULL, M68K_REG_PC))) break;
++            uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC);
++            if (hle_lookup(pc) || hooked(pc)) break;
 +        }
      } else {
          /* Step until control reaches code that has a native entry. */
          note_miss(CPU.pc);
-@@ -203,7 +240,7 @@ static void interpret(void) {
+@@ -203,7 +267,7 @@ static void interpret(void) {
              ng_cycles += m68k_execute(1);
              exec_interp_instrs++;
              uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC);
 -            if (lookup(pc)) break;
-+            if (lookup(pc) || hle_lookup(pc)) break;
++            if (lookup(pc) || hle_lookup(pc) || hooked(pc)) break;
              /* A landing more than one instruction away is a jump, call,
               * return or exception: remember it as a routine entry. */
              if (pc < prev || pc > prev + 10) note_miss(pc);
-@@ -263,9 +300,37 @@ static void report(uint32_t start, uint64_t n, const ng_cpu_t *nat, const ng_cpu
+@@ -263,9 +327,37 @@ static void report(uint32_t start, uint64_t n, const ng_cpu_t *nat, const ng_cpu
      }
  }
  
@@ -1135,7 +1174,7 @@ index 1599c91..4cdffdc 100644
      bus_log_begin();
      fn();
      const ng_bus_event_t *ev;
-@@ -279,10 +344,14 @@ static void run_verified(ng_func_t fn) {
+@@ -279,10 +371,14 @@ static void run_verified(ng_func_t fn) {
      m68k_set_irq(0);
      s_rp = ev; s_rp_n = nev; s_rp_i = 0; s_rp_bad = 0; s_replay = 1; s_nilog = 0;
      size_t steps = 0;
@@ -1151,18 +1190,19 @@ index 1599c91..4cdffdc 100644
      s_replay = 0;
      from_musashi();
      ng_cpu_t ref = CPU;
-@@ -338,7 +407,9 @@ void exec_run(int64_t until) {
+@@ -338,7 +434,10 @@ void exec_run(int64_t until) {
          int level = ng_irq_level();
          if (level > CPU.ipl || level == 7) take_irq(level);
          if (CPU.stopped) { ng_cycles = ng_next_event; break; }
 -        ng_func_t fn = s_interp_only ? NULL : lookup(CPU.pc);
++        if (hooked(CPU.pc)) run_hooks(CPU.pc);
 +        ng_func_t fn = hle_lookup(CPU.pc);
 +        if (fn) { hle_call(fn); continue; }
 +        fn = s_interp_only ? NULL : lookup(CPU.pc);
          if (fn) { if (s_verify) run_verified(fn); else fn(); exec_native_blocks++; }
          else interpret();
      }
-@@ -357,9 +428,22 @@ void exec_report(void) {
+@@ -357,9 +456,22 @@ void exec_report(void) {
      if (s_verify)
          fprintf(stderr, "[verify] %llu blocks checked, %llu mismatches\n",
                  (unsigned long long)s_verify_blocks, (unsigned long long)s_verify_fails);

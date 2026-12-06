@@ -1,0 +1,33 @@
+{
+  "format": 1,
+  "game": "superbaseball2020recomp",
+  "source": "events",
+  "console": "ngcd",
+  "achievements": [
+    {"id": 1, "title": "Take a Walk", "description": "Reach base on four balls.", "points": 5, "event": "take_a_walk"},
+    {"id": 2, "title": "Call an Ambulance", "description": "Reach base after being hit by a pitch.", "points": 5, "event": "call_an_ambulance"},
+    {"id": 3, "title": "Immaculate Inning", "description": "Strike out the side on nine pitches.", "points": 50, "event": "immaculate_inning"},
+    {"id": 4, "title": "Perfect Inning", "description": "Retire the side on three pitches.", "points": 25, "event": "perfect_inning"},
+    {"id": 5, "title": "No-Hit", "description": "Pitch a whole game without allowing a hit.", "points": 25, "event": "no_hitter"},
+    {"id": 6, "title": "Baseball Immortality", "description": "Pitch a perfect game: win without letting a batter reach base.", "points": 50, "event": "perfect_game"},
+    {"id": 7, "title": "Touch 'Em All", "description": "Hit a home run through the Home Run Zone.", "points": 10, "event": "touch_em_all"},
+    {"id": 8, "title": "I Am Speed", "description": "Hit an inside-the-park home run.", "points": 25, "event": "inside_the_park_hr"},
+    {"id": 9, "title": "Grand Salami", "description": "Hit a grand slam through the Home Run Zone.", "points": 25, "event": "grand_salami"},
+    {"id": 10, "title": "Shutout", "description": "Win a game without allowing a run.", "points": 10, "event": "shutout"},
+    {"id": 11, "title": "Small Ball", "description": "Get a base hit with a bunt.", "points": 10, "event": "bunt_hit"},
+    {"id": 12, "title": "Turning Two", "description": "Turn a double play.", "points": 10, "event": "double_play"},
+    {"id": 13, "title": "Turning Three", "description": "Turn a triple play.", "points": 25, "event": "triple_play"},
+    {"id": 14, "title": "Pennant Raisers", "description": "Win the pennant.", "points": 25, "type": "progression", "event": "pennant"},
+    {"id": 15, "title": "Ball Game Over! World Series Over!", "description": "Win the World Series.", "points": 50, "type": "win", "event": "world_series"},
+    {"id": 16, "title": "Invincibles", "description": "Win the World Series without losing a game all season.", "points": 50, "event": "unbeaten_season"},
+    {"id": 17, "title": "Well Travelled", "description": "Win a game with every team.", "points": 25, "event": "every_team"},
+    {"id": 18, "title": "Penny Pincher", "description": "Win a game without buying any upgrades.", "points": 10, "event": "no_upgrades_win"},
+    {"id": 19, "title": "Whatever It Takes", "description": "Buy an upgrade.", "points": 5, "event": "buy_upgrade"},
+    {"id": 20, "title": "Robbed", "description": "Take a home run away with a jumping catch at the Home Run Zone.", "points": 25, "event": "robbed_home_run"},
+    {"id": 21, "title": "Larceny", "description": "Steal a base.", "points": 5, "event": "stolen_base", "bonus": true},
+    {"id": 22, "title": "Hit for the Cycle", "description": "A single, a double, a triple and a home run by one batter in one game.", "points": 50, "event": "cycle", "bonus": true},
+    {"id": 23, "title": "Comeback Kids", "description": "Win a game after trailing by 5 runs or more.", "points": 25, "event": "comeback", "bonus": true},
+    {"id": 24, "title": "Free Baseball", "description": "Win a game in extra innings.", "points": 10, "event": "extra_innings_win", "bonus": true},
+    {"id": 25, "title": "Heavy Metal", "description": "Turn one of your players into a robot.", "points": 10, "event": "robot", "bonus": true}
+  ]
+}

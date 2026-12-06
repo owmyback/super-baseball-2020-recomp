@@ -196,12 +196,41 @@ minutes of play) or USA-only (credit handling), so English runs as Europe. A *La
 (main menu; `language = english|japanese`, English by default) passes the region at start and
 switches it live through `ng_set_country()` (toolkit patch); the next screen drawn uses it.
 
-## Phase 6 - achievements
+## Phase 6 - achievements (done, 2026-12-06)
 - Map the game's RAM: teams, score, innings, outs, batting/pitching events, game modes, money.
 - Our own achievement set (titles, descriptions, conditions), checked once per game frame.
 - RecompLauncher's Recomp Achievements channel (`RL_SESSION`; spec: elripalda/RecompAchievements
   `docs/SPEC.md` v1), the same way Backbreaker's runtime does it; an in-game list and pop-up as
   options.
+
+Done as follows (`docs/achievements.md` has the list and the addresses):
+- **The set**: the 20 asked for plus 5 bonus ones (Larceny, Hit for the Cycle, Comeback Kids,
+  Free Baseball, Heavy Metal); 565 points. Some bring others with them (a perfect game: No-Hit
+  and Shutout; a grand slam: Touch 'Em All; the World Series: the pennant; Invincibles: both;
+  a triple play: the double play). Pennant Raisers is the `progression` one and the World
+  Series the `win`. Only games against the computer count.
+- **Watching the game**: a toolkit patch adds code hooks (`ng_add_code_hook()`: a bitmap
+  checked at each dispatch, and the interpreter stops at hooked addresses). 18 hooks where the
+  game's own code records a pitch, a batter, a result, runs, money for a catch or a steal, a
+  purchase, the pennant and the end of a game, plus the score once a frame. Mapped with
+  `src/explore.c` (`--snap`, `--poke`, `--bot`) and, while it lasted, write watches in the toolkit.
+- **Robbed** replays the ball's last free flight with the game's physics at a jumping catch, and
+  asks whether it would have crossed the Home Run Zone high enough. It calls every flight in the
+  attract demo right, and a bot game's robbery too.
+- **Checked** in headless games: the bot's walks, hit by pitch, inside-the-park homers, an
+  immaculate inning (9 pitches, the third strikeout reported after the side is retired) and a
+  perfect inning; the demo's zone homers and robberies; a season pushed to its last game with
+  `--poke`, then the pennant, the World Series and Invincibles; the computer's robot purchase
+  counted as the player's (`--ach-human`). `tests/ach_test.c` feeds the rules made-up games.
+- **Launcher**: `src/launcher.c`, our own C client (a Unix socket, or a named pipe on Windows):
+  `hello` (console `ngcd`, `memory: false`), an `event` per achievement the first time it is
+  earned in a session (again if the game already had it: events have no "earned before"),
+  `save_loaded` when a saved game is restored, and `quiet` turns the game's pop-ups off. The
+  list the launcher hosts is `achievements/sb2020.json`; `tools/launcher_stand_in.py` tests it.
+- **In the game**: `achievements.txt` in the player's files; an *Achievements* page in the menu
+  (scrolls: earned or not, points, the date), with *Pop-ups* on or off (`achievement_popups`).
+- Not done: Neo Geo isn't one of the spec's consoles yet (`ngcd` is our guess); purchases by the
+  player were only checked through the computer's (the bot never had the money).
 
 ## Phase 7 - release
 - Installer: takes the `.chd` or `.cue`/`.bin`, checks it (data file SHA-1s; in C, so no Python

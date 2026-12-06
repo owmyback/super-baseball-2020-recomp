@@ -3,7 +3,8 @@
 # video, no sound, a virtual PS5 pad (real pads ignored) and the keyboard.
 #   tests/window_test.sh BUILD_DIR DISC_IMAGE
 # Starts a game with the pad, takes a screenshot (F12), lowers the music in
-# the menu with the keys, binds R1 to A with the pad, and quits from the menu.
+# the menu with the keys, binds R1 to A with the pad, turns achievement
+# pop-ups off, and quits from the menu.
 # Then 12 seconds as if on a 240 Hz display: in-between frames, four presents
 # a game frame, each a quarter of the way further.
 set -eu
@@ -17,7 +18,8 @@ printf '# kept as is\nlauncher_key = keep me\n' > "$dir/user/settings.ini"
 events="900:pad:start,960:key:F12"
 events="$events,1000:key:Escape,1010:key:Down,1015:key:Down,1020:key:Return,1030:key:Left,1040:key:Escape"
 events="$events,1050:pad:dpdown,1060:pad:a,1070:pad:dpdown,1075:pad:dpdown,1080:pad:dpdown,1085:pad:dpdown"
-events="$events,1100:pad:a,1110:pad:rightshoulder,1130:pad:b,1140:key:Down,1142:key:Down,1145:key:Down,1150:key:Return"
+events="$events,1100:pad:a,1110:pad:rightshoulder,1130:pad:b,1134:key:Down,1136:key:Down,1138:key:Return,1140:key:Return"
+events="$events,1142:key:Escape,1144:key:Down,1146:key:Down,1150:key:Return"
 
 SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x054c/0x0ce6 \
@@ -32,6 +34,7 @@ check "settings.ini keeps other lines" "grep -q '^# kept as is' '$ini' && grep -
 check "music volume 90" "grep -q '^music_volume = 90' '$ini'"
 check "English by default" "grep -q '^language = english' '$ini' && grep -q 'country 2' '$dir/out.txt'"
 check "R1 bound to A" "grep -q '^p1_a = key:Z, pad:a, pad:rightshoulder' '$ini'"
+check "achievement pop-ups off" "grep -q '^achievement_popups = 0' '$ini'"
 check "a screenshot" "ls '$dir/user/screenshots/'*.png >/dev/null 2>&1"
 check "the log" "grep -q '^\[window\]' '$dir/user/logs/sb2020.log'"
 check "quit from the menu" "grep -q 'quit from the menu' '$dir/out.txt'"

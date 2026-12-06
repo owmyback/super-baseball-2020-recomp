@@ -1,40 +1,70 @@
 /* menu.c — the menu, messages and the mouse's menu button (see menu.h). */
 #include "menu.h"
+#include "achievements.h"
 #include "input.h"
+#include "launcher.h"
 #include "settings.h"
 #include "window.h"
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
-enum { P_MAIN, P_DISPLAY, P_SOUND, P_CONTROLS1, P_CONTROLS2 };
-enum { K_ACTION, K_PAGE, K_CHOICE, K_SLIDER, K_BIND };
+enum { P_MAIN, P_DISPLAY, P_SOUND, P_CONTROLS1, P_CONTROLS2, P_ACHIEVEMENTS };
+enum { K_ACTION, K_PAGE, K_CHOICE, K_SLIDER, K_BIND, K_ACH };
+#define MAX_ITEMS 40
+#define MAX_ROWS 13                             /* shown at once; longer pages scroll */
 
 typedef struct {
     int kind, id;
     const char *label, *help;
     char value[160];
+    char help_text[200];                        /* when help is built (achievements) */
+    int on;                                     /* K_ACH: earned */
 } item_t;
 
-static int s_open, s_page, s_sel, s_capture, s_axis_x, s_axis_y;
-static item_t s_items[24];
+static int s_open, s_page, s_sel, s_top, s_capture, s_axis_x, s_axis_y;
+static item_t s_items[MAX_ITEMS];
 static int s_nitems;
 static struct { char text[160]; uint64_t until; } s_toast[3];
-static SDL_FRect s_button, s_rows[24], s_panel;
-static float s_left_arrow[24], s_arrow_w;      /* where each row's "<" is */
+static SDL_FRect s_button, s_rows[MAX_ITEMS], s_panel;
+static float s_left_arrow[MAX_ITEMS], s_arrow_w;   /* where each row's "<" is */
 
 /* ---- items ---- */
 
 enum {
     I_RESUME = 1, I_DISPLAY, I_SOUND, I_CTRL1, I_CTRL2, I_QUIT, I_BACK,
     I_WINDOW, I_SHAPE, I_FILTER, I_INTEGER, I_PACING, I_VSYNC, I_MUSIC, I_EFFECTS, I_DEFAULTS,
-    I_RESOLUTION, I_SHRINK, I_MOTION, I_LANGUAGE,
-    I_BIND0 = 100
+    I_RESOLUTION, I_SHRINK, I_MOTION, I_LANGUAGE, I_ACHIEVEMENTS, I_POPUPS,
+    I_BIND0 = 100, I_ACH0 = 200
 };
 
 static item_t *add(int kind, int id, const char *label, const char *help) {
     item_t *it = &s_items[s_nitems++];
-    it->kind = kind; it->id = id; it->label = label; it->help = help; it->value[0] = 0;
+    it->kind = kind; it->id = id; it->label = label; it->help = help; it->value[0] = 0; it->on = 0;
     return it;
+}
+
+static void build_achievements(void) {
+    snprintf(add(K_CHOICE, I_POPUPS, "Pop-ups", launcher_quiet() ?
+                 "A message when you earn one. RecompLauncher started the game, so it shows its own instead." :
+                 "A message at the bottom of the screen when you earn one.")->value,
+             160, "%s", settings_get_int("achievement_popups", 1, 0, 1) ? "On" : "Off");
+    for (int id = 1; id < ACH_END; id++) {
+        const ach_def_t *d = &ach_defs[id];
+        long long when = 0;
+        item_t *it = add(K_ACH, I_ACH0 + id, d->title, NULL);
+        it->on = achievements_unlocked(id, &when);
+        snprintf(it->value, sizeof(it->value), it->on ? "Earned %2d" : "%2d", d->points);
+        char date[40] = "";
+        if (it->on && when > 0) {
+            time_t t = (time_t)when;
+            struct tm *tm = localtime(&t);
+            if (tm) strftime(date, sizeof(date), " Earned %Y-%m-%d.", tm);
+        }
+        snprintf(it->help_text, sizeof(it->help_text), "%s%s%s", d->description, d->bonus ? " (Bonus)" : "", date);
+        it->help = it->help_text;
+    }
+    add(K_ACTION, I_BACK, "Back", "");
 }
 
 static void build(void) {
@@ -50,6 +80,13 @@ static void build(void) {
         add(K_PAGE, I_SOUND, "Sound", "Music and effects volume.");
         add(K_PAGE, I_CTRL1, "Controls: Player 1", "Keys and pad buttons for player 1.");
         add(K_PAGE, I_CTRL2, "Controls: Player 2", "Pad buttons for player 2 (the second pad).");
+        {
+            static char help[160];
+            int total, got = achievements_points(&total);
+            snprintf(help, sizeof(help), "Earned: %d of %d, %d of %d points. Only games against the computer count.",
+                     achievements_count(), ACH_END - 1, got, total);
+            add(K_PAGE, I_ACHIEVEMENTS, "Achievements", help);
+        }
         snprintf(add(K_CHOICE, I_LANGUAGE, "Language",
                      "The game's own text: English, as on overseas consoles, or the original Japanese. From the next screen.")->value,
                  160, "%s", c->language == LANG_JAPANESE ? "Japanese" : "English");
@@ -94,6 +131,9 @@ static void build(void) {
         snprintf(add(K_SLIDER, I_EFFECTS, "Effects", "Sound effects and voices.")->value, 160, "%d%%", c->effects);
         add(K_ACTION, I_BACK, "Back", "");
         break;
+    case P_ACHIEVEMENTS:
+        build_achievements();
+        break;
     default: {
         int p = s_page - P_CONTROLS1;
         for (int a = 0; a < ACT_COUNT; a++) {
@@ -115,7 +155,7 @@ void menu_init(void) { s_open = 0; }
 int menu_is_open(void) { return s_open; }
 
 void menu_open(void) {
-    s_open = 1; s_page = P_MAIN; s_sel = 0; s_capture = 0;
+    s_open = 1; s_page = P_MAIN; s_sel = 0; s_top = 0; s_capture = 0;
     build();
 }
 
@@ -136,14 +176,14 @@ int menu_button_hit(float x, float y) {
     return s_button.w > 0 && x >= s_button.x && x < s_button.x + s_button.w && y >= s_button.y && y < s_button.y + s_button.h;
 }
 
-static void go(int page) { s_page = page; s_sel = 0; build(); }
+static void go(int page) { s_page = page; s_sel = 0; s_top = 0; build(); }
 
 static void back(void) {
     if (s_page == P_MAIN) close_menu();
     else {
         int from = s_page;
         go(P_MAIN);
-        s_sel = from == P_DISPLAY ? 1 : from == P_SOUND ? 2 : from == P_CONTROLS1 ? 3 : 4;
+        s_sel = from == P_DISPLAY ? 1 : from == P_SOUND ? 2 : from == P_CONTROLS1 ? 3 : from == P_CONTROLS2 ? 4 : 5;
     }
 }
 
@@ -161,6 +201,12 @@ static void change(int dir) {
     case I_SOUND: if (!dir) go(P_SOUND); return;
     case I_CTRL1: if (!dir) go(P_CONTROLS1); return;
     case I_CTRL2: if (!dir) go(P_CONTROLS2); return;
+    case I_ACHIEVEMENTS: if (!dir) go(P_ACHIEVEMENTS); return;
+    case I_POPUPS:
+        settings_set_int("achievement_popups", !settings_get_int("achievement_popups", 1, 0, 1));
+        settings_save();
+        build();
+        return;
     case I_DEFAULTS:
         if (!dir) { input_defaults(s_page - P_CONTROLS1); settings_save(); menu_toast("Controls reset"); build(); }
         return;
@@ -325,16 +371,30 @@ void menu_draw(SDL_Renderer *r, int w, int h, int show_button) {
         }
     } else {
         fill(r, (SDL_FRect){ 0, 0, (float)w, (float)h }, 0, 0, 0, 150);
-        int cols = 52, pad_line = s_page >= P_CONTROLS1;
+        int cols = 52, pad_line = s_page == P_CONTROLS1 || s_page == P_CONTROLS2;
+        /* the rows shown: all, or a window that follows the selection */
+        int shown = s_nitems < MAX_ROWS ? s_nitems : MAX_ROWS;
+        if (s_sel < s_top) s_top = s_sel;
+        if (s_sel >= s_top + shown) s_top = s_sel - shown + 1;
+        if (s_top > s_nitems - shown) s_top = s_nitems - shown;
+        if (s_top < 0) s_top = 0;
         /* title 2 lines, the pad, the items, a gap, help 2 lines, a gap, the hints */
-        float pw = cols * ch + 2 * ch, ph = (2 + pad_line + s_nitems + 0.5f + 2 + 0.5f + 1) * line + ch * 0.5f;
+        float pw = cols * ch + 2 * ch, ph = (2 + pad_line + shown + 0.5f + 2 + 0.5f + 1) * line + ch * 0.5f;
         s_panel = (SDL_FRect){ (w - pw) / 2, (h - ph) / 2, pw, ph };
         fill(r, s_panel, 18, 22, 52, 240);
         fill(r, (SDL_FRect){ s_panel.x, s_panel.y, pw, line * 1.5f }, 40, 60, 140, 255);
-        static const char *const titles[] = { "2020 Super Baseball", "Display", "Sound", "Controls: Player 1", "Controls: Player 2" };
-        text(r, s_panel.x + ch, s_panel.y + (line * 1.5f - ch) / 2, s, titles[s_page], 255, 255, 255);
+        static const char *const titles[] = { "2020 Super Baseball", "Display", "Sound", "Controls: Player 1", "Controls: Player 2",
+                                              "Achievements" };
+        char title[96];
+        if (s_page == P_ACHIEVEMENTS) {
+            int total, got = achievements_points(&total);
+            snprintf(title, sizeof(title), "Achievements: %d of %d, %d of %d points", achievements_count(), ACH_END - 1, got, total);
+        } else {
+            snprintf(title, sizeof(title), "%s", titles[s_page]);
+        }
+        text(r, s_panel.x + ch, s_panel.y + (line * 1.5f - ch) / 2, s, title, 255, 255, 255);
         float y = s_panel.y + line * 2;
-        if (s_page >= P_CONTROLS1) {
+        if (pad_line) {
             const char *pad = input_pad_name(s_page - P_CONTROLS1);
             char t[96];
             snprintf(t, sizeof(t), "Pad: %s", pad ? pad : "none connected");
@@ -344,11 +404,24 @@ void menu_draw(SDL_Renderer *r, int w, int h, int show_button) {
         }
         s_arrow_w = ch;
         for (int i = 0; i < s_nitems; i++) {
+            s_rows[i] = (SDL_FRect){ 0, 0, 0, 0 };
+            if (i < s_top || i >= s_top + shown) continue;
             item_t *it = &s_items[i];
             s_rows[i] = (SDL_FRect){ s_panel.x + ch / 2, y - (line - ch) / 2, pw - ch, line };
             if (i == s_sel) fill(r, s_rows[i], 60, 90, 180, 255);
-            text(r, s_panel.x + ch, y, s, it->label, 255, 255, 255);
+            int dim = it->kind == K_ACH && !it->on && i != s_sel;
+            text(r, s_panel.x + ch, y, s, it->label, dim ? 150 : 255, dim ? 160 : 255, dim ? 190 : 255);
+            if ((i == s_top && s_top > 0) || (i == s_top + shown - 1 && i < s_nitems - 1))   /* more above, below */
+                text(r, s_panel.x + pw - ch * 1.5f, y, s, i == s_top ? "^" : "v", 170, 180, 210);
             char v[200];
+            if (it->kind == K_ACH) {
+                snprintf(v, sizeof(v), "%s", it->value);
+                float vx = s_panel.x + pw - ch * 3 - (float)strlen(v) * ch;
+                text(r, vx, y, s, v, dim ? 150 : 255, dim ? 160 : 220, dim ? 190 : 120);
+                s_left_arrow[i] = s_panel.x + pw;
+                y += line;
+                continue;
+            }
             if (it->kind == K_CHOICE || it->kind == K_SLIDER) {
                 snprintf(v, sizeof(v), "< %-8.150s >", it->value);
                 if (strlen(it->value) > 8) snprintf(v, sizeof(v), "< %.150s >", it->value);

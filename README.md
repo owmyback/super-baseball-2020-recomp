@@ -17,7 +17,7 @@ extracted files, screenshots) is ever committed.
 - Achievements: our own set (the game has none), reported to RecompLauncher.
 
 ## Status
-Phases 1 to 5 done (`docs/ROADMAP.md`). The recompiled program runs on
+Phases 1 to 6 done (`docs/ROADMAP.md`). The recompiled program runs on
 [neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) with our Neo Geo CD board and
 high-level BIOS (`patches/`): attract mode, menus and games, with all of its sound (the YM2610's
 effects and voices, and the CD-audio music streamed from your disc image). No system files are
@@ -27,7 +27,8 @@ Switch pads (two players) or the keyboard, remappable, and a menu for the displa
 controls and language (the game's own English text, or Japanese). The picture is drawn by our own frame renderer at up to 4x, so shrunk sprites (distant
 players) keep their detail; it matches the console's picture line for line at 1x. On a 120, 144
 or 240 Hz display it draws in-between frames, moving each object part of the way to its next
-place. Next: achievements (phase 6).
+place. 25 achievements of our own (`docs/achievements.md`) are reported to RecompLauncher and
+listed in the menu. Next: the release (phase 7).
 
 ## Getting started (Linux)
 Needs git, CMake 3.20+, Ninja or make, a C/C++ compiler and SDL 3.2 or newer (Fedora: `SDL3-devel`;
@@ -59,6 +60,11 @@ shrunk sprites; filter; integer scaling; motion; speed; sync), sound (music and 
 controls (up to four keys or buttons per control and player). Prompts name the buttons as your pad does. The
 mouse works in the menu, and opens it with a right click or the button that shows when it moves; the
 game itself doesn't use it. F11 or Alt+Enter switches to full screen, F12 saves a screenshot.
+
+Achievements: 25 of our own, listed with how to earn them in `docs/achievements.md` and in the
+menu (*Achievements*: what you have, when you got it, and *Pop-ups* on or off). Only games against
+the computer count. Started from RecompLauncher, the game reports them to it and the launcher
+shows its own toast instead of the game's.
 
 Language: *English* (default) or *Japanese*. The game has both: it picks its language from the
 console's region, and shows English on overseas consoles (menus, team and player names, the
@@ -96,6 +102,7 @@ Your files (`--user-dir DIR` puts them all in DIR):
 - Windows: all of them in `%LOCALAPPDATA%\super-baseball-2020-recomp\`
 
 `settings.ini` is plain `key = value` lines; lines it doesn't know (RecompLauncher's) are kept.
+`achievements.txt`, next to `saves/`, has the achievements you've earned and when.
 The disc image is remembered there (`disc =`). `logs/sb2020.log` is the last run's log (the two
 before are `.1` and `.2`); it goes to the terminal too.
 
@@ -107,6 +114,9 @@ Useful runtime options: `--headless` (no window, as fast as it goes, none of you
 `tests/window_test.sh build DISC` drives the window, menu, pad and settings without a display
 (SDL's offscreen driver and a virtual pad; the test hooks are described in `src/window.c`), then
 runs as if on a 240 Hz display and checks the in-betweens' timing.
+`build/sb2020_ach_test` (or `ctest --test-dir build`) checks the achievements' rules without the
+game; `--ach-log` shows what they see in a headless run, and `tools/launcher_stand_in.py` plays
+RecompLauncher's end of the channel (`docs/achievements.md`, "Testing").
 `tests/render_test.sh build DISC` checks the frame renderer against the scanline renderer, every
 line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot FRAME:FILE` and
 `--render-bench SCALE` help with it), and that an in-between at the start is the frame before
@@ -118,13 +128,17 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
                  (`window.c`), input (`input.c`), menu (`menu.c`), settings and folders
                  (`settings.c`), the log file (`log_file.c`); the frame renderer (`render.c`),
                  its check against the scanline renderer (`render_check.c`) and in-between
-                 frames (`motion.c`)
+                 frames (`motion.c`); the achievements' rules (`ach_logic.c`), watching the game
+                 for them (`achievements.c`) and the RecompLauncher channel (`launcher.c`); RAM
+                 mapping tools for headless runs (`explore.c`)
+- `achievements/` - `sb2020.json`, the list RecompLauncher hosts (`sb2020 --achievements-json`)
 - `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS, CD audio) and to
                  Musashi
 - `scripts/`   - `setup.sh`: fetches neogeorecomp and libchdr at pinned revisions, applies patches
-- `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`
-- `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis)
+- `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`, `ach_test.c`
+- `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis),
+                 `achievements.md` (the list, and how the game is watched for it)
 - `tools/`     - `extract_disc.py` (the data files out of a CHD/CUE/ISO, SHA-1 checked),
-                 `find_code.py` (68000 code discovery; needs `capstone`)
+                 `find_code.py` (68000 code discovery; needs `capstone`), `launcher_stand_in.py`
 - `third_party/` - neogeorecomp and libchdr, fetched by `setup.sh` (gitignored)
 - `game/`      - extracted disc files, if you use them (gitignored, copyrighted)

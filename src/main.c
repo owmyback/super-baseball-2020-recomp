@@ -12,9 +12,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "achievements.h"
 #include "disc.h"
 #include "game.h"
 #include "log_file.h"
+#include "menu.h"
+#include "explore.h"
 #include "render_check.h"
 #include "settings.h"
 #include "window.h"
@@ -80,6 +83,19 @@ static int run(int argc, char **argv) {
 #endif
 }
 
+/* Everything that looks at each finished frame */
+static void frame_observer(long frame, const uint32_t *fb, void *user) {
+    (void)user;
+    render_check_frame(frame, fb);
+    explore_observe(frame);
+    achievements_frame(frame);
+}
+
+/* An unlock's pop-up, unless the player turned them off */
+static void achievement_toast(const char *msg) {
+    if (settings_get_int("achievement_popups", 1, 0, 1)) menu_toast(msg);
+}
+
 int main(int argc, char **argv) {
     /* --user-dir is ours; the rest goes to the runtime */
     const char *user_dir = NULL;
@@ -95,13 +111,24 @@ int main(int argc, char **argv) {
                "  --render-check        compare the frame renderer with the scanline one, every frame\n"
                "  --render-check-dump DIR  ... and write the first mismatches there\n"
                "  --render-bench SCALE  time the frame renderer at SCALE (1-4)\n"
-               "  --motion-shot FRAME:FILE  in-between frames before FRAME at 4x, as FILE-0..3.png\n\n");
+               "  --motion-shot FRAME:FILE  in-between frames before FRAME at 4x, as FILE-0..3.png\n"
+               "  --achievements-json   print the achievements list RecompLauncher hosts, and quit\n"
+               "  --ach-log             (headless) each game event the achievements see\n"
+               "  --ach-human SIDE      (headless) count side 0 (visitors) or 1 (home) as the player's\n"
+               "  --ach-store FILE      (headless) keep the unlocks in FILE\n\n");
         fflush(stdout);
         return run(n, args);
     }
+    if (has(n, args, "--achievements-json")) { achievements_print_list(); free(args); return 0; }
     int checking = render_check_args(&n, args);
+    explore_args(&n, args);
+    achievements_args(&n, args);
+    ng_set_frame_observer(frame_observer, NULL);
     if (has(n, args, "--headless")) {
+        achievements_init(NULL, NULL);
         int rc = run(n, args);
+        achievements_end();
+        explore_end();
         if (checking && render_check_report()) rc = rc ? rc : 3;
         return rc;
     }
@@ -148,8 +175,12 @@ int main(int argc, char **argv) {
         args[n++] = card;
     }
 
+    static char store[1200];
+    snprintf(store, sizeof(store), "%s/achievements.txt", paths_user());
+    achievements_init(store, achievement_toast);
     ng_set_window(window_get());
     int rc = run(n, args);
+    achievements_end();
     if (rc) {
         if (from_settings) {           /* the wrong game, perhaps: ask again next time */
             settings_set("disc", "");

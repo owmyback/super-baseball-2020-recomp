@@ -39,8 +39,15 @@ add_executable(sb2020_recomp src/recomp_main.c)
 target_link_libraries(sb2020_recomp PRIVATE m68krecomp_core sb2020_disclib)
 
 add_executable(sb2020 src/main.c src/window.c src/input.c src/menu.c src/settings.c src/log_file.c
-    src/render.c src/render_check.c src/motion.c)
+    src/render.c src/render_check.c src/motion.c src/explore.c
+    src/achievements.c src/ach_logic.c src/launcher.c)
 target_link_libraries(sb2020 PRIVATE neogeorecomp sb2020_disclib SDL3::SDL3)
+
+# The achievements' rules and the launcher channel's lines, without the game: ctest
+enable_testing()
+add_executable(sb2020_ach_test tests/ach_test.c src/ach_logic.c src/launcher.c)
+target_include_directories(sb2020_ach_test PRIVATE src)
+add_test(NAME achievements COMMAND sb2020_ach_test)
 
 if(SB2020_DISC OR SB2020_GAME_DIR)
     if(SB2020_DISC)
@@ -93,10 +100,12 @@ endif()
 
 if(MSVC)
     target_compile_definitions(sb2020 PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_compile_definitions(sb2020_ach_test PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(sb2020_disclib PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_compile_definitions(sb2020_disc PRIVATE _CRT_SECURE_NO_WARNINGS)
 else()
     target_compile_options(sb2020 PRIVATE -Wall -Wextra)
+    target_compile_options(sb2020_ach_test PRIVATE -Wall -Wextra)
     target_compile_options(sb2020_disclib PRIVATE -Wall -Wextra)
     target_compile_options(sb2020_disc PRIVATE -Wall -Wextra)
 endif()

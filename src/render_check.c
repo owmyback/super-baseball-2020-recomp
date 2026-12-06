@@ -90,6 +90,8 @@ static void line(int l, void *user) {
     render_lines(&live, l, 1, &one, s_lines, 320);
 }
 
+static int s_on;
+
 static void observe(long frame, const uint32_t *fb, void *user) {
     (void)user;
     const ng_video_frame_t *f = ng_video_frame();
@@ -209,9 +211,13 @@ int render_check_args(int *argc, char **argv) {
     s_big = (uint32_t *)calloc((size_t)960 * 672, 4);
     if (s_dump_dir) SDL_CreateDirectory(s_dump_dir);
     render_init(0);
-    ng_set_frame_observer(observe, NULL);
+    s_on = 1;
     if (!s_bench_scale) ng_set_line_observer(line, NULL);
     return 1;
+}
+
+void render_check_frame(long frame, const uint32_t *fb) {
+    if (s_on) observe(frame, fb, NULL);
 }
 
 int render_check_report(void) {
