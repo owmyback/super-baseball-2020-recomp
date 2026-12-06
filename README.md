@@ -14,15 +14,17 @@ extracted files, screenshots) is ever committed.
 - A sharper picture than the original 320x224: higher internal resolution for scaled sprites,
   plus filters.
 - Xbox and PlayStation controllers, and keyboard and mouse.
+- Achievements: our own set (the game has none), reported to RecompLauncher.
 
 ## Status
 Feasibility done (`docs/feasibility.md`): the disc's program is ~25K 68000 instructions with no
-overlays, no self-modifying code, no raster effects, and 9 BIOS calls. Next: trying
-[neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) as the recompiler and runtime
-base, adding the Neo Geo CD memory map and a high-level BIOS.
+overlays, no self-modifying code, no raster effects, and 9 BIOS calls.
+[neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) recompiles it as it is: 26.5K
+instructions, and the C compiles. Next (`docs/ROADMAP.md`, phase 1): its runtime gets the Neo Geo
+CD board and a high-level BIOS, to boot to the title screen.
 
 ## Layout
-- `docs/`      - feasibility analysis and notes
+- `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis)
 - `tools/`     - our helper scripts: `chd_extract_data.py` (data track out of a CHD),
                  `find_code.py` (68000 code discovery; needs `capstone`)
 - `third_party/` - upstream clones such as neogeorecomp (gitignored)

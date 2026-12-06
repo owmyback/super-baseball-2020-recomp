@@ -165,7 +165,9 @@ covers all of it; no BIOS file from the user is needed.
 - Try `neogeorecomp` first (cloned at `af96b2b`, v0.2.0: builds on Linux with gcc, conformance
   59/60 as documented). Our changes to it go in `patches/`, as Backbreaker did with XenonRecomp.
 - Targets: Linux + Windows; any screen size and resolution; 120/144 Hz (sprite interpolation);
-  a sharper picture; Xbox and PlayStation controllers, keyboard and mouse.
+  a sharper picture; Xbox and PlayStation controllers, keyboard and mouse; achievements
+  (our own set, reported to RecompLauncher). `docs/ROADMAP.md` has the phases and the
+  neogeorecomp trial's results.
 - Platform layer: SDL3 (neogeorecomp uses SDL2; this machine has only SDL3).
 
 ## Next steps
