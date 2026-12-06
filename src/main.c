@@ -19,6 +19,7 @@
 #include "menu.h"
 #include "explore.h"
 #include "render_check.h"
+#include "season.h"
 #include "settings.h"
 #include "window.h"
 
@@ -126,6 +127,7 @@ int main(int argc, char **argv) {
     ng_set_frame_observer(frame_observer, NULL);
     if (has(n, args, "--headless")) {
         achievements_init(NULL, NULL);
+        season_init();
         int rc = run(n, args);
         achievements_end();
         explore_end();
@@ -178,6 +180,7 @@ int main(int argc, char **argv) {
     static char store[1200];
     snprintf(store, sizeof(store), "%s/achievements.txt", paths_user());
     achievements_init(store, achievement_toast);
+    season_init();
     ng_set_window(window_get());
     int rc = run(n, args);
     achievements_end();

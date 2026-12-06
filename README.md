@@ -76,6 +76,9 @@ controls screen, and tried in the game):
   direction runs there to touch it.
 - **Time out**: D, between pitches: pinch hitter or runner, or Team Power-Up (armour, robots),
   paid for with the money good plays earn.
+- **Saving**: *1P League* saves to the memory card at every change of sides, as the game always
+  did, and also when a game ends (the game itself didn't), so you can stop between games: next
+  time, *Data load OK?* and *Yes* show that game's result and go on to the next one.
 
 The first pad is player 1, the second player 2; pads can come and go. In the menu (it pauses the
 game): language, display (window or full screen; picture shape 4:3 / square pixels / stretch; resolution;

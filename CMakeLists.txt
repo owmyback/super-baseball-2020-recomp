@@ -50,7 +50,7 @@ target_link_libraries(sb2020_recomp PRIVATE m68krecomp_core sb2020_disclib)
 # player's PC. docs/release.md has the whole of it.
 set(GAME_SOURCES src/main.c src/window.c src/input.c src/menu.c src/settings.c src/log_file.c
     src/render.c src/render_check.c src/motion.c src/explore.c
-    src/achievements.c src/ach_logic.c src/launcher.c)
+    src/achievements.c src/ach_logic.c src/launcher.c src/season.c)
 
 # The runtime for the kit: the game's own sources, expecting the generated table at link time
 add_library(sb2020_runtime STATIC ${GAME_SOURCES})

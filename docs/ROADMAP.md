@@ -126,6 +126,14 @@ Done as follows:
   `$C1B6`; one slot for 1P, one for VS 2P): 256 bytes packed at `$104586` with the season's
   games-played and won/lost tables, both teams' money and player upgrades, and the game in
   progress. With a save, *1P League* asks *Data load OK?*, and *Yes* resumes that half-inning.
+  The game itself never saves when a game ends: the result goes into the table after GAME SET
+  and is first saved at the next game's first change of sides.
+- Save at the end of a league game (added 2026-12-06, `src/season.c`): the game's own save runs
+  at the final out, before the result is recorded, with the half inning set so that the
+  restore's own check (`$3CA0`) ends the game at once. Loading it: GAME SET, the result recorded
+  once, the table, the next opponent, the next game. Checked for each way a game ends (home
+  ahead after the top of the 9th, visitors ahead after the bottom, a walk-off in the 9th and the
+  10th), quitting during GAME SET and during the next game's first half-inning.
 
 ## Phase 4 - renderer (done, 2026-12-06)
 - A frame renderer from the sprite list (SCB1-4, fix map, palettes), GPU-drawn, pixel-identical to

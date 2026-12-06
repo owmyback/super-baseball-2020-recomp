@@ -76,8 +76,9 @@ static void build_achievements(void) {
  * that control; {STICK}: the arrow keys or the stick; {MENU}: what opens this menu. */
 static const struct { const char *label, *value, *help; } k_howto[] = {
     { "The game", "",
-      "Baseball in 2020, with robots and power suits. 1P League: a season against the computer; top "
-      "your league, then win the World Series. It saves at every change of sides. 1P vs 2P: two players." },
+      "1P League: a season against the computer; top your league, then win the World Series. It saves "
+      "at every change of sides and after each game, so you can stop between games. 1P vs 2P: two "
+      "players." },
     { "Batting", "{A} swing, {C} bunt",
       "The {STICK} move your batter in the box. Press {A} to swing as the ball arrives. Hold {C} to "
       "square around and bunt. Each strike costs you $10; good hits earn money." },
