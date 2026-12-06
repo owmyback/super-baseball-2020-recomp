@@ -3,9 +3,10 @@
 # checks that each kit links with its toolchain. No game files are anywhere near it: the game is
 # built on the player's PC from their own disc image.
 #
-# A tag v* (v0.1.0, say) also makes a draft GitHub release with the three files: publish it by
-# hand once it's looked at. RecompLauncher installs every published release, and each one runs
-# the setup step again (the build), so tag only what players should get.
+# A tag v* (v0.1.0, say) also makes a draft GitHub release with the three files and the source of
+# the AppImage runtime's libfuse (packaging/sources.sh): publish it by hand once it's looked at.
+# RecompLauncher installs every published release, and each one runs the setup step again (the
+# build), so tag only what players should get.
 name: Build
 
 on:
@@ -129,7 +130,10 @@ jobs:
         with:
           path: dist
           merge-multiple: true
-      - name: A draft release with the three files
+      - name: The source of the AppImage runtime's libfuse (LGPL-2.1)
+        run: packaging/sources.sh dist/third-party-sources.tar.xz
+
+      - name: A draft release with the files
         env:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ github.ref_name }}
@@ -144,6 +148,10 @@ jobs:
             echo "- Linux (x86-64, glibc 2.35 or newer: SteamOS, Ubuntu 22.04+, Debian 12+, Fedora, Arch):"
             echo "  the AppImage, or the same folder as a tarball"
             echo "- Windows 10 (1903) or 11, x64: the zip"
+            echo
+            echo "Free software under the GNU GPL, version 3 or later. third-party-sources.tar.xz has the source"
+            echo "of the AppImage runtime's libfuse (LGPL-2.1); NOTICES.txt in each download lists every part."
           } >"$RUNNER_TEMP/notes.md"
           gh release create "$TAG" --draft --verify-tag --title "2020 Super Baseball $TAG" \
-            --notes-file "$RUNNER_TEMP/notes.md" dist/*.AppImage dist/*.tar.xz dist/*.zip
+            --notes-file "$RUNNER_TEMP/notes.md" dist/*.AppImage dist/*-linux-x86_64.tar.xz dist/*.zip \
+            dist/third-party-sources.tar.xz

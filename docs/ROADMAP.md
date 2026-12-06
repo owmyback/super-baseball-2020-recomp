@@ -259,9 +259,12 @@ Done as follows (`docs/release.md` has all of it):
   starts it full screen without saving that as the player's choice.
 - **CI**: `.github/workflows/build.yml` builds and checks both on every push; a `v*` tag makes a
   draft release.
-- Not done: a real Windows PC, a Steam Deck and RecompLauncher itself; a licence for this
-  repository (the owner's choice); the console id `ngcd` and the game id with the launcher's
-  maintainers.
+- **Licence**: GPL-3.0-or-later, as Backbreaker (`patches/` also MIT, for upstream). Each release
+  carries `LICENSE.txt` and `NOTICES.txt` (every bundled part, its licence and source: Launchpad
+  links for the Ubuntu packages), and `third-party-sources.tar.xz` (the AppImage runtime's libfuse)
+  is attached beside it.
+- Not done: a real Windows PC, a Steam Deck and RecompLauncher itself; the console id `ngcd` and
+  the game id with the launcher's maintainers.
 
 ## Later / open
 - Widescreen (sprites parked off-screen, 320-wide culling, 40-column fix layer): per-scene patches.

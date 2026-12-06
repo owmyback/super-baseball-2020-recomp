@@ -11,7 +11,11 @@ compiler and linker to build the game with.
 | `super-baseball-2020-recomp-VER-linux-x86_64.tar.xz` | the AppImage's folder, unpacked: run `AppRun` |
 | `super-baseball-2020-recomp-VER-windows-x64.zip` | Windows 10 (1903) or 11, x64: run `super-baseball-2020-recomp.exe` |
 
-Each has `recomplauncher.json` at its top, so RecompLauncher installs it as it is.
+Each has `recomplauncher.json` at its top, so RecompLauncher installs it as it is, and
+`README.txt`, `LICENSE.txt` (GPL-3.0-or-later) and `NOTICES.txt`. Beside them each release has
+`third-party-sources.tar.xz` (`packaging/sources.sh`): the source of libfuse (LGPL-2.1), which the
+AppImage runtime is built with and no distribution keeps. Its name says "source", so a launcher
+never takes it for the game.
 
 ## What the program does
 ```
@@ -80,7 +84,7 @@ a wrong disc is `wrong-input game <reason>` before the exit; without it, `[NN%] 
 | `toolchain/` | clang and lld 23 (apt.llvm.org) with the libraries they load, not glibc's | llvm-mingw 20261104 (UCRT), cut down: clang, lld, the MinGW-w64 headers and libraries, compiler-rt |
 | `sysroot/` | Ubuntu 22.04's glibc 2.35, kernel headers, libgcc and libstdc++ (static) | - |
 | `VERSION` | a hash of all of the above and the program | the same |
-| `MANIFEST.txt`, `NOTICES.txt` | every part and its version; every licence | the same |
+| `MANIFEST.txt`, `NOTICES.txt` | every part and its version; every licence, and where its source is (Launchpad for each Ubuntu package, at its version) | the same |
 
 Sizes, release d2581f6: the AppImage 96 MB, the tarball 66 MB (339 MB unpacked: the toolchain
 281 MB, the sysroot 48 MB, the kit 8 MB); the zip 75 MB (314 MB unpacked). The game built from them
@@ -110,12 +114,16 @@ packaging/check_kit.sh windows dist/windows/super-baseball-2020-recomp-VER-windo
 - Both refuse to pack anything that looks like game files.
 - `check_kit.sh` links the kit the way the program does, with an empty table in place of the
   generated C (no disc needed), and on Linux runs the result.
+- `sources.sh` packs `third-party-sources.tar.xz` (downloads checked by SHA-256); it refuses to
+  run when the Containerfile's AppImage runtime changes, until its libfuse version and
+  `packaging/licenses/appimage-runtime.txt` are brought up to date.
 - VERSION is `git describe` (set `SB2020_VERSION` to override).
 
 **CI** (`.github/workflows/build.yml`): every push and pull request builds both (the container is
 cached in GitHub's cache, the Windows downloads and SDL3 too), checks them (`--version`, `--help`,
 a wrong file refused with `wrong-input` and exit 5, `check_kit.sh`) and keeps them 14 days as
-artifacts. A `v*` tag also makes a draft release with the three files: publish it by hand.
+artifacts. A `v*` tag also makes a draft release with the three files and
+`third-party-sources.tar.xz`: publish it by hand.
 RecompLauncher installs published releases, and each builds the game again, so tag only what
 players should get.
 

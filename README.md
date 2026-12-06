@@ -148,7 +148,8 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
 - `installer/` - `super-baseball-2020-recomp`, the program players start: checks the disc image,
                  keeps it, builds the game with the bundled toolchain, starts it (`docs/release.md`)
 - `packaging/` - the release: `build_linux.sh` (in the `Containerfile`), `build_windows.sh`
-                 (llvm-mingw; `cmake/llvm-mingw.cmake`), `check_kit.sh`, `notices.sh`, READMEs
+                 (llvm-mingw; `cmake/llvm-mingw.cmake`), `check_kit.sh`, `notices.sh` and
+                 `licenses/`, `sources.sh`, READMEs
 - `recomplauncher.json` - RecompLauncher's description of the game: inputs, setup, settings, saves
 - `scripts/`   - `setup.sh`: fetches neogeorecomp and libchdr at pinned revisions, applies patches
 - `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`, `ach_test.c`
@@ -159,3 +160,18 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
 - `third_party/` - neogeorecomp and libchdr, fetched by `setup.sh`; llvm-mingw and SDL3 for
                  Windows, by `build_windows.sh` (gitignored)
 - `game/`      - extracted disc files, if you use them (gitignored, copyrighted)
+
+## Licence
+This project's code is free software: you can redistribute it and modify it under the terms of the
+GNU General Public License as published by the Free Software Foundation, version 3 or (at your
+option) any later version ([`LICENSE`](LICENSE)). It comes with no warranty. The patches in
+`patches/` change neogeorecomp and Musashi, and are also offered under their licence (MIT), so
+they can go upstream.
+The releases also hold open-source tools and libraries under their own licences: `NOTICES.txt`,
+in each download, lists them and where their source is. The source of the AppImage runtime's
+libfuse (LGPL-2.1), which no distribution keeps, is attached to each release as
+`third-party-sources.tar.xz`.
+
+The licence covers this project's own code, never the game. 2020 Super Baseball and everything on
+its disc belong to their owners. This project isn't affiliated with or endorsed by them, includes
+none of the game, and needs your own copy of it.

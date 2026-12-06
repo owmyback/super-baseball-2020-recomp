@@ -2,7 +2,7 @@
 # The Windows release: dist/super-baseball-2020-recomp-VERSION-windows-x64.zip (VERSION: git
 # describe), and the same folder unpacked in dist/windows/. It holds no game content:
 #   super-baseball-2020-recomp.exe   the program players start (installer/main.c)
-#   recomplauncher.json, README.txt, NOTICES.txt
+#   recomplauncher.json, README.txt, NOTICES.txt, LICENSE.txt (this project's: GPL-3.0-or-later)
 #   bundle/kit/        the runtime (static libraries, SDL3 too), headers and link arguments
 #   bundle/toolchain/  llvm-mingw's Windows release, cut down to compiling C and linking: clang,
 #                      lld, the MinGW-w64 headers and x86-64 libraries (UCRT), libc++, compiler-rt
@@ -136,6 +136,7 @@ packaging/notices.sh "$B/NOTICES.txt" windows "$L" "$LLVM_MINGW_TAG"
 install -m 644 recomplauncher.json "$STAGE/recomplauncher.json"
 sed -e 's/$/\r/' packaging/README-windows.txt >"$STAGE/README.txt"
 cp "$B/NOTICES.txt" "$STAGE/NOTICES.txt"
+sed -e 's/$/\r/' LICENSE >"$STAGE/LICENSE.txt"
 
 found=$(find "$STAGE" \( -iname '*.chd' -o -iname '*.cue' -o -iname '*.iso' -o -iname '*.prg' -o -iname '*.spr' \
     -o -iname 'recomp_*.c' -o -iname 'ipl.txt' \) -print)

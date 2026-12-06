@@ -17,4 +17,6 @@ Your settings, saves, screenshots and logs are in ~/.config/super-baseball-2020-
 ~/.local/share/super-baseball-2020-recomp/ (the build is in its build/ folder);
 --data=DIR keeps them all in DIR instead. Esc opens the game's menu.
 
-NOTICES.txt has the licences of the open-source parts this program carries.
+This program is free software under the GNU General Public License, version 3 or later
+(LICENSE.txt), with no warranty. NOTICES.txt has the licences of the open-source parts it
+carries. 2020 Super Baseball belongs to its owners; none of it is in this download.

@@ -4,7 +4,7 @@
 #   dist/super-baseball-2020-recomp-VERSION-linux-x86_64.AppImage
 #   dist/super-baseball-2020-recomp-VERSION-linux-x86_64.tar.xz
 # (VERSION: git describe). The folder (dist/linux/AppDir) holds no game content:
-#   AppRun, the .desktop file and icon, recomplauncher.json
+#   AppRun, the .desktop file and icon, recomplauncher.json, README.txt, NOTICES.txt, LICENSE.txt
 #   usr/bin/super-baseball-2020-recomp   the program players start (installer/main.c)
 #   usr/lib/super-baseball-2020-recomp/  its bundle:
 #     kit/        the runtime (static libraries, SDL3 too), headers and link arguments
@@ -159,6 +159,7 @@ ln -s "$APP.png" "$APPDIR/.DirIcon"
 install -m 644 recomplauncher.json "$APPDIR/recomplauncher.json"
 install -m 644 packaging/README-linux.txt "$APPDIR/README.txt"
 cp "$B/NOTICES.txt" "$APPDIR/NOTICES.txt"
+install -m 644 LICENSE "$APPDIR/LICENSE.txt"
 
 # Nothing from the game: no disc image, its files or anything made from them
 found=$(find "$APPDIR" \( -iname '*.chd' -o -iname '*.cue' -o -iname '*.iso' -o -iname '*.prg' -o -iname '*.spr' \
