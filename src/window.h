@@ -4,12 +4,15 @@
 #include <neogeorecomp/neogeo.h>
 
 enum { ASPECT_TV, ASPECT_SQUARE, ASPECT_STRETCH, ASPECT_COUNT };
-enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_PIXELS, FILTER_COUNT };
+enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_PIXELS, FILTER_CRT, FILTER_EDGES, FILTER_COUNT };
+enum { RES_AUTO, RES_ORIGINAL, RES_2X, RES_3X, RES_4X, RES_COUNT };
+enum { SHRINK_SMOOTH, SHRINK_ORIGINAL, SHRINK_COUNT };
 enum { PACE_ORIGINAL, PACE_DISPLAY, PACE_COUNT };
 enum { SYNC_VSYNC, SYNC_VRR, SYNC_OFF, SYNC_COUNT };
 
 typedef struct {
     int fullscreen, aspect, filter, integer, pacing, sync;
+    int resolution, shrink;
     int music, effects;                 /* percent */
 } video_config_t;
 

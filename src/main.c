@@ -15,6 +15,7 @@
 #include "disc.h"
 #include "game.h"
 #include "log_file.h"
+#include "render_check.h"
 #include "settings.h"
 #include "window.h"
 
@@ -90,11 +91,19 @@ int main(int argc, char **argv) {
     }
     if (has(n, args, "--help") || has(n, args, "-h")) {
         printf("2020 Super Baseball (recompiled)\n"
-               "  --user-dir DIR        settings.ini, saves/, screenshots/ and logs/ in DIR\n\n");
+               "  --user-dir DIR        settings.ini, saves/, screenshots/ and logs/ in DIR\n"
+               "  --render-check        compare the frame renderer with the scanline one, every frame\n"
+               "  --render-check-dump DIR  ... and write the first mismatches there\n"
+               "  --render-bench SCALE  time the frame renderer at SCALE (1-4)\n\n");
         fflush(stdout);
         return run(n, args);
     }
-    if (has(n, args, "--headless")) return run(n, args);
+    int checking = render_check_args(&n, args);
+    if (has(n, args, "--headless")) {
+        int rc = run(n, args);
+        if (checking && render_check_report()) rc = rc ? rc : 3;
+        return rc;
+    }
 
     paths_init(user_dir);
     const char *log = log_file_start(paths_logs());

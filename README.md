@@ -17,14 +17,16 @@ extracted files, screenshots) is ever committed.
 - Achievements: our own set (the game has none), reported to RecompLauncher.
 
 ## Status
-Phases 1 to 3 done (`docs/ROADMAP.md`). The recompiled program runs on
+Phases 1 to 4 done (`docs/ROADMAP.md`). The recompiled program runs on
 [neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) with our Neo Geo CD board and
 high-level BIOS (`patches/`): attract mode, menus and games, with all of its sound (the YM2610's
 effects and voices, and the CD-audio music streamed from your disc image). No system files are
 needed. Every recompiled block checks out against the interpreter (`--verify`, 0 mismatches, equal
 cycle counts). It plays in an SDL3 window of any size or full screen, with Xbox, PlayStation and
 Switch pads (two players) or the keyboard, remappable, and a menu for the display, sound and
-controls. Next: the renderer (phase 4).
+controls. The picture is drawn by our own frame renderer at up to 4x, so shrunk sprites (distant
+players) keep their detail; it matches the console's picture line for line at 1x. Next: 120/144 Hz
+(phase 5).
 
 ## Getting started (Linux)
 Needs git, CMake 3.20+, Ninja or make, a C/C++ compiler and SDL 3.2 or newer (Fedora: `SDL3-devel`;
@@ -51,11 +53,20 @@ from it at run time; a build refuses a disc whose program is not the one it was 
 | Menu | Esc | Guide (Xbox, PS, Home), or Back + Start together |
 
 The first pad is player 1, the second player 2; pads can come and go. In the menu (it pauses the
-game): display (window or full screen, picture shape 4:3 / square pixels / stretch, filter sharp /
-smooth / pixels, integer scaling, speed, sync), sound (music and effects volume) and controls (up
-to four keys or buttons per control and player). Prompts name the buttons as your pad does. The
+game): display (window or full screen; picture shape 4:3 / square pixels / stretch; resolution;
+shrunk sprites; filter; integer scaling; speed; sync), sound (music and effects volume) and
+controls (up to four keys or buttons per control and player). Prompts name the buttons as your pad does. The
 mouse works in the menu, and opens it with a right click or the button that shows when it moves; the
 game itself doesn't use it. F11 or Alt+Enter switches to full screen, F12 saves a screenshot.
+
+Resolution: *Auto* (default) draws the picture at 2x-4x, as tall as it is on screen or the next
+step up (4x from 900 lines); *2x*-*4x* fix it; *Original* shows the console's own 320x224 picture,
+drawn line by line. Above 1x, *Shrunk sprites: Smooth* (default) scales a shrunk sprite whole
+instead of dropping its lines and pixels as the hardware does (*Original*); full-size sprites are
+the same either way. The game shrinks sprites on about half its frames: distant fielders, the
+ball, transitions. Filters: *Sharp* (default; even pixels at any size, edges antialiased),
+*Smooth* (bilinear), *Pixels* (nearest), *CRT* (scanlines lit like a beam, wider on bright lines;
+soft edges), *Smooth edges* (Scale2x twice from 1x: rounded diagonals).
 
 Sync: *Vsync* (default) shows the game's 59.19 Hz frames at the display's own refresh, repeating
 a frame where needed. *Variable refresh*, for FreeSync/G-Sync displays, shows each frame once and
@@ -79,16 +90,20 @@ Useful runtime options: `--headless` (no window, as fast as it goes, none of you
 `NG_CDDA_LOG=1` to see the music requests, `SB2020_PACE_LOG=1` for frame and sound timing.
 `tests/window_test.sh build DISC` drives the window, menu, pad and settings without a display
 (SDL's offscreen driver and a virtual pad; the test hooks are described in `src/window.c`).
+`tests/render_test.sh build DISC` checks the frame renderer against the scanline renderer, every
+line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot FRAME:FILE` and
+`--render-bench SCALE` help with it).
 
 ## Layout
 - `src/`       - the game (`main.c`), the generator (`recomp_main.c`), the disc reader (`disc.c`:
                  CHD via libchdr, CUE/BIN, ISO) and its tool (`disc_tool.c`); the window
                  (`window.c`), input (`input.c`), menu (`menu.c`), settings and folders
-                 (`settings.c`), the log file (`log_file.c`)
+                 (`settings.c`), the log file (`log_file.c`); the frame renderer (`render.c`)
+                 and its check against the scanline renderer (`render_check.c`)
 - `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS, CD audio) and to
                  Musashi
 - `scripts/`   - `setup.sh`: fetches neogeorecomp and libchdr at pinned revisions, applies patches
-- `tests/`     - input scripts for headless runs, `window_test.sh`
+- `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`
 - `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis)
 - `tools/`     - `extract_disc.py` (the data files out of a CHD/CUE/ISO, SHA-1 checked),
                  `find_code.py` (68000 code discovery; needs `capstone`)

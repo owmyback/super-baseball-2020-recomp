@@ -27,6 +27,7 @@ static float s_left_arrow[24], s_arrow_w;      /* where each row's "<" is */
 enum {
     I_RESUME = 1, I_DISPLAY, I_SOUND, I_CTRL1, I_CTRL2, I_QUIT, I_BACK,
     I_WINDOW, I_SHAPE, I_FILTER, I_INTEGER, I_PACING, I_VSYNC, I_MUSIC, I_EFFECTS, I_DEFAULTS,
+    I_RESOLUTION, I_SHRINK,
     I_BIND0 = 100
 };
 
@@ -39,7 +40,8 @@ static item_t *add(int kind, int id, const char *label, const char *help) {
 static void build(void) {
     video_config_t *c = window_config();
     static const char *const shape[] = { "4:3, like a TV", "Square pixels", "Stretch" };
-    static const char *const filter[] = { "Sharp", "Smooth", "Pixels" };
+    static const char *const filter[] = { "Sharp", "Smooth", "Pixels", "CRT", "Smooth edges" };
+    static const char *const resolution[] = { "Auto", "Original", "2x", "3x", "4x" };
     s_nitems = 0;
     switch (s_page) {
     case P_MAIN:
@@ -55,7 +57,18 @@ static void build(void) {
                  c->fullscreen ? "Full screen" : "Windowed");
         snprintf(add(K_CHOICE, I_SHAPE, "Picture shape", "The game was made for 4:3 TVs; square pixels look narrower.")->value,
                  160, "%s", shape[c->aspect]);
-        snprintf(add(K_CHOICE, I_FILTER, "Filter", "Sharp keeps pixel edges crisp at any size. Smooth blurs them; Pixels can shimmer.")->value,
+        snprintf(add(K_CHOICE, I_RESOLUTION, "Resolution", c->resolution == RES_ORIGINAL ?
+                     "The console's own 320x224 picture, drawn line by line as it was." :
+                     "The picture drawn at 2x-4x (Auto: as your screen needs), so shrunk sprites keep detail.")->value,
+                 160, "%s", resolution[c->resolution]);
+        if (c->resolution != RES_ORIGINAL)
+            snprintf(add(K_CHOICE, I_SHRINK, "Shrunk sprites", c->shrink == SHRINK_SMOOTH ?
+                         "Scaled whole: distant players keep their detail." :
+                         "As the hardware shrinks them, dropping lines and pixels.")->value,
+                     160, "%s", c->shrink == SHRINK_SMOOTH ? "Smooth" : "Original");
+        snprintf(add(K_CHOICE, I_FILTER, "Filter", c->filter == FILTER_CRT ? "Scanlines and soft edges, like a TV." :
+                     c->filter == FILTER_EDGES ? "Rounds stair-stepped diagonals (Scale2x twice); draws at 1x first." :
+                     "Sharp keeps pixel edges crisp at any size. Smooth blurs them; Pixels can shimmer.")->value,
                  160, "%s", filter[c->filter]);
         snprintf(add(K_CHOICE, I_INTEGER, "Integer scaling", "Only whole-number sizes: perfectly even pixels, smaller picture.")->value,
                  160, "%s", c->integer ? "On" : "Off");
@@ -146,6 +159,8 @@ static void change(int dir) {
     case I_WINDOW: c->fullscreen = !c->fullscreen; break;
     case I_SHAPE: c->aspect = (c->aspect + step + ASPECT_COUNT) % ASPECT_COUNT; break;
     case I_FILTER: c->filter = (c->filter + step + FILTER_COUNT) % FILTER_COUNT; break;
+    case I_RESOLUTION: c->resolution = (c->resolution + step + RES_COUNT) % RES_COUNT; break;
+    case I_SHRINK: c->shrink = (c->shrink + step + SHRINK_COUNT) % SHRINK_COUNT; break;
     case I_INTEGER: c->integer = !c->integer; break;
     case I_PACING: c->pacing = (c->pacing + step + PACE_COUNT) % PACE_COUNT; break;
     case I_VSYNC: c->sync = (c->sync + step + SYNC_COUNT) % SYNC_COUNT; break;

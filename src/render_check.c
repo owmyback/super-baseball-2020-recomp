@@ -1,0 +1,203 @@
+/*
+ * render_check.c — the frame renderer against neogeorecomp's scanline one.
+ *
+ * --render-check: each visible line is drawn again by the frame renderer
+ * (1x, original shrink) from the state at the moment the scanline renderer
+ * draws it, and the frames must match pixel for pixel. That is exact even
+ * on frames the game changes while they are on screen (it writes sprite
+ * tiles and the fix layer during the display; the hardware shows such a
+ * change from the line it lands on). How many frames the whole-frame
+ * snapshot (ng_video_frame(), the frame as it stands at its end) draws
+ * differently from the hardware is counted too.
+ * At 3x, the original shrink must give the 1x frame in 3x3 blocks, every
+ * frame; so must the true shrink on frames without shrunk sprites.
+ * --render-check-dump DIR writes the first mismatches as PNG pairs.
+ * --render-bench SCALE: times render_frame at SCALE (true shrink).
+ * --render-shot FRAME:FILE: that frame at 4x, original and true shrink,
+ * as FILE-original.png and FILE-true.png.
+ */
+#include "render_check.h"
+#include "render.h"
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static long s_shot_frame = -1;
+static const char *s_shot_file;
+static long s_frames, s_bad_frames, s_bad_pixels, s_first_bad = -1, s_torn;
+static long s_shrunk_frames, s_shrunk_max, s_shrunk_max_frame = -1;
+static long s_scaled_checked[2], s_scaled_bad[2];      /* [original, true shrink] at 3x */
+static uint32_t *s_big;
+
+/* 1 if `big` (3x) is `small` (1x) in 3x3 blocks */
+static int blocks_match(const uint32_t *small, const uint32_t *big) {
+    for (int y = 0; y < 224 * 3; y++)
+        for (int x = 0; x < 320 * 3; x++)
+            if (big[y * 960 + x] != small[(y / 3) * 320 + x / 3]) return 0;
+    return 1;
+}
+
+/* Sprites on screen that are shrunk, either way. */
+static int count_shrunk(const ng_video_frame_t *f) {
+    int x = 0, y = 0, rows = 0, zy = 0, zx = 0, n_shrunk = 0;
+    for (int n = 0; n < 381; n++) {
+        uint16_t ctl = f->vram[0x8200 + n], zoom = f->vram[0x8000 + n];
+        if (ctl & 0x40) { x = (x + zx + 1) & 0x1FF; zx = (zoom >> 8) & 0x0F; }
+        else { y = 0x200 - (ctl >> 7); x = f->vram[0x8400 + n] >> 7; zy = zoom & 0xFF; zx = (zoom >> 8) & 0x0F; rows = ctl & 0x3F; }
+        if (!rows || (x >= 0x140 && x <= 0x1F0)) continue;
+        int top = y, bottom = y + (rows > 0x20 ? 0x20 : rows) * 16;      /* on screen: scanlines 16-239 */
+        int seen = 0;
+        for (int l = 16; l < 240 && !seen; l++) seen = ((l - top) & 0x1FF) < bottom - top;
+        if (seen && (zy != 0xFF || zx != 0x0F)) n_shrunk++;
+    }
+    return n_shrunk;
+}
+static int s_dumped, s_bench_scale;
+static const char *s_dump_dir;
+static uint32_t *s_buf, *s_lines;
+static uint64_t s_bench_ns;
+static char s_ranges[2048];          /* the mismatching frames, as ranges */
+static long s_range_start = -1, s_range_end = -1;
+
+static void flush_range(void) {
+    if (s_range_start < 0) return;
+    char t[48];
+    if (s_range_start == s_range_end) snprintf(t, sizeof(t), " %ld", s_range_start);
+    else snprintf(t, sizeof(t), " %ld-%ld", s_range_start, s_range_end);
+    if (strlen(s_ranges) + strlen(t) < sizeof(s_ranges) - 8) strcat(s_ranges, t);
+    else if (!strstr(s_ranges, " ...")) strcat(s_ranges, " ...");
+    s_range_start = -1;
+}
+
+static void save(const char *path, const uint32_t *px, int w, int h) {
+    SDL_Surface *sf = SDL_CreateSurfaceFrom(w, h, SDL_PIXELFORMAT_ARGB8888, (void *)px, w * 4);
+    if (sf) { SDL_SavePNG(sf, path); SDL_DestroySurface(sf); }
+}
+
+static void line(int l, void *user) {
+    (void)user;
+    ng_video_frame_t live;
+    ng_video_live(&live);
+    static const render_opts_t one = { 1, RENDER_SHRINK_ORIGINAL, 0 };
+    render_lines(&live, l, 1, &one, s_lines, 320);
+}
+
+static void observe(long frame, const uint32_t *fb, void *user) {
+    (void)user;
+    const ng_video_frame_t *f = ng_video_frame();
+    if (s_bench_scale) {
+        uint64_t t = SDL_GetTicksNS();
+        render_opts_t o = { s_bench_scale, RENDER_SHRINK_TRUE, getenv("SB2020_BENCH_CRT") != NULL };
+        render_frame(f, &o, s_buf, 320 * s_bench_scale);
+        s_bench_ns += SDL_GetTicksNS() - t;
+        s_frames++;
+        return;
+    }
+    s_frames++;
+    if (frame == s_shot_frame) {
+        static uint32_t big[320 * 4 * 224 * 4];
+        char p[1200];
+        render_opts_t o = { 4, RENDER_SHRINK_ORIGINAL, 0 };
+        render_frame(f, &o, big, 1280);
+        snprintf(p, sizeof(p), "%s-original.png", s_shot_file);
+        save(p, big, 1280, 896);
+        o.shrink = RENDER_SHRINK_TRUE;
+        render_frame(f, &o, big, 1280);
+        snprintf(p, sizeof(p), "%s-true.png", s_shot_file);
+        save(p, big, 1280, 896);
+        o.crt = 1;
+        render_frame(f, &o, big, 1280);
+        snprintf(p, sizeof(p), "%s-crt.png", s_shot_file);
+        save(p, big, 1280, 896);
+    }
+    int shrunk = count_shrunk(f);
+    if (shrunk) s_shrunk_frames++;
+    if (shrunk > s_shrunk_max) { s_shrunk_max = shrunk; s_shrunk_max_frame = frame; }
+    static const render_opts_t one = { 1, RENDER_SHRINK_ORIGINAL, 0 };
+    render_frame(f, &one, s_buf, 320);
+    if (memcmp(s_buf, fb, 320 * 224 * 4)) s_torn++;
+    for (int m = 0; m < 2; m++) {
+        if (m == 1 && shrunk) continue;
+        render_opts_t o = { 3, m ? RENDER_SHRINK_TRUE : RENDER_SHRINK_ORIGINAL, 0 };
+        render_frame(f, &o, s_big, 960);
+        s_scaled_checked[m]++;
+        if (!blocks_match(s_buf, s_big)) {
+            s_scaled_bad[m]++;
+            if (getenv("SB2020_CHECK_DEBUG")) {
+                int n = 0, x0 = 9999, x1 = -1, y0 = 9999, y1 = -1;
+                for (int y = 0; y < 672; y++)
+                    for (int x = 0; x < 960; x++)
+                        if (s_big[y * 960 + x] != s_buf[(y / 3) * 320 + x / 3]) {
+                            n++; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y;
+                        }
+                fprintf(stderr, "[check] frame %ld, %s shrink at 3x: %d pixels differ in x %d-%d, y %d-%d\n",
+                        frame, m ? "true" : "original", n, x0, x1, y0, y1);
+            }
+        }
+    }
+
+    long bad = 0;
+    for (int i = 0; i < 320 * 224; i++) bad += s_lines[i] != fb[i];
+    if (!bad) return;
+    if (s_first_bad < 0) s_first_bad = frame;
+    if (s_range_start >= 0 && frame == s_range_end + 1) s_range_end = frame;
+    else { flush_range(); s_range_start = s_range_end = frame; }
+    s_bad_frames++;
+    s_bad_pixels += bad;
+    if (s_dump_dir && s_dumped < 8) {
+        char p[1200];
+        snprintf(p, sizeof(p), "%s/frame%06ld-scanline.png", s_dump_dir, frame);
+        save(p, fb, 320, 224);
+        snprintf(p, sizeof(p), "%s/frame%06ld-frame.png", s_dump_dir, frame);
+        save(p, s_lines, 320, 224);
+        s_dumped++;
+    }
+}
+
+int render_check_args(int *argc, char **argv) {
+    int n = 0, on = 0;
+    for (int i = 0; i < *argc; i++) {
+        if (!strcmp(argv[i], "--render-check")) { on = 1; continue; }
+        if (!strcmp(argv[i], "--render-check-dump") && i + 1 < *argc) { on = 1; s_dump_dir = argv[++i]; continue; }
+        if (!strcmp(argv[i], "--render-bench") && i + 1 < *argc) { on = 1; s_bench_scale = atoi(argv[++i]); continue; }
+        if (!strcmp(argv[i], "--render-shot") && i + 1 < *argc && strchr(argv[i + 1], ':')) {
+            on = 1; s_shot_frame = atol(argv[++i]); s_shot_file = strchr(argv[i], ':') + 1; continue;
+        }
+        argv[n++] = argv[i];
+    }
+    *argc = n;
+    if (!on) return 0;
+    if (s_bench_scale < 0 || s_bench_scale > RENDER_MAX_SCALE) s_bench_scale = RENDER_MAX_SCALE;
+    int scale = s_bench_scale ? s_bench_scale : 1;
+    s_buf = (uint32_t *)calloc((size_t)320 * 224 * scale * scale, 4);
+    s_lines = (uint32_t *)calloc((size_t)320 * 224, 4);
+    s_big = (uint32_t *)calloc((size_t)960 * 672, 4);
+    if (s_dump_dir) SDL_CreateDirectory(s_dump_dir);
+    render_init(0);
+    ng_set_frame_observer(observe, NULL);
+    if (!s_bench_scale) ng_set_line_observer(line, NULL);
+    return 1;
+}
+
+int render_check_report(void) {
+    if (s_bench_scale) {
+        fprintf(stderr, "[render] %ld frames at %dx: %.3f ms a frame\n", s_frames, s_bench_scale,
+                s_frames ? s_bench_ns / 1e6 / s_frames : 0.0);
+        return 0;
+    }
+    flush_range();
+    if (!s_bad_frames)
+        fprintf(stderr, "[render] %ld frames: every line matches the scanline renderer\n", s_frames);
+    else
+        fprintf(stderr, "[render] %ld frames: %ld differ from the scanline renderer (first: frame %ld; %ld pixels)\n"
+                        "[render] frames:%s\n", s_frames, s_bad_frames, s_first_bad, s_bad_pixels, s_ranges);
+    fprintf(stderr, "[render] %ld frames changed while on screen (drawn whole from their end state, they "
+                    "differ from the hardware's picture)\n", s_torn);
+    fprintf(stderr, "[render] %ld frames show shrunk sprites (most: %ld, frame %ld)\n", s_shrunk_frames,
+            s_shrunk_max, s_shrunk_max_frame);
+    fprintf(stderr, "[render] at 3x: original shrink %ld of %ld frames are the 1x frame in blocks; "
+                    "true shrink, without shrunk sprites, %ld of %ld\n",
+            s_scaled_checked[0] - s_scaled_bad[0], s_scaled_checked[0], s_scaled_checked[1] - s_scaled_bad[1], s_scaled_checked[1]);
+    return s_bad_frames || s_scaled_bad[0] || s_scaled_bad[1] ? 1 : 0;
+}

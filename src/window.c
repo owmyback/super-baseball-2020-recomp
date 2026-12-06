@@ -35,6 +35,7 @@
 #include "window.h"
 #include "input.h"
 #include "menu.h"
+#include "render.h"
 #include "settings.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
@@ -49,7 +50,11 @@
 
 static SDL_Window *s_win;
 static SDL_Renderer *s_ren;
-static SDL_Texture *s_tex;
+static SDL_Texture *s_tex;            /* the console's own picture, 320x224 */
+static SDL_Texture *s_hi;             /* the frame renderer's, at s_hi_scale */
+static SDL_Texture *s_cur;            /* the one on screen */
+static int s_hi_scale, s_have_frame, s_need_render;
+static const uint32_t *s_last_fb;
 static SDL_AudioStream *s_audio;
 static int s_audio_rate;
 static video_config_t s_cfg;
@@ -62,7 +67,9 @@ static char s_title[128];
 /* ---- configuration ---- */
 
 static const char *const k_aspect[] = { "tv", "square", "stretch" };
-static const char *const k_filter[] = { "sharp", "smooth", "pixels" };
+static const char *const k_filter[] = { "sharp", "smooth", "pixels", "crt", "edges" };
+static const char *const k_resolution[] = { "auto", "original", "2x", "3x", "4x" };
+static const char *const k_shrink[] = { "smooth", "original" };
 static const char *const k_pacing[] = { "original", "display" };
 static const char *const k_sync[] = { "vsync", "vrr", "off" };
 
@@ -75,6 +82,8 @@ static void load_config(void) {
     s_cfg.fullscreen = settings_get_int("fullscreen", 0, 0, 1);
     s_cfg.aspect = pick(settings_get("aspect", NULL), k_aspect, ASPECT_COUNT, ASPECT_TV);
     s_cfg.filter = pick(settings_get("filter", NULL), k_filter, FILTER_COUNT, FILTER_SHARP);
+    s_cfg.resolution = pick(settings_get("resolution", NULL), k_resolution, RES_COUNT, RES_AUTO);
+    s_cfg.shrink = pick(settings_get("shrink", NULL), k_shrink, SHRINK_COUNT, SHRINK_SMOOTH);
     s_cfg.integer = settings_get_int("integer_scale", 0, 0, 1);
     s_cfg.pacing = pick(settings_get("pacing", NULL), k_pacing, PACE_COUNT, PACE_ORIGINAL);
     s_cfg.sync = pick(settings_get("sync", NULL), k_sync, SYNC_COUNT, SYNC_VSYNC);
@@ -86,6 +95,8 @@ static void save_config(void) {
     settings_set_int("fullscreen", s_cfg.fullscreen);
     settings_set("aspect", k_aspect[s_cfg.aspect]);
     settings_set("filter", k_filter[s_cfg.filter]);
+    settings_set("resolution", k_resolution[s_cfg.resolution]);
+    settings_set("shrink", k_shrink[s_cfg.shrink]);
     settings_set_int("integer_scale", s_cfg.integer);
     settings_set("pacing", k_pacing[s_cfg.pacing]);
     settings_set("sync", k_sync[s_cfg.sync]);
@@ -113,11 +124,17 @@ static void update_refresh(void) {
     s_audio_ratio = (float)((1e9 / NATIVE_HZ) / s_period_ns);
 }
 
+static SDL_ScaleMode scale_mode(void) {
+    return s_cfg.filter == FILTER_SHARP ? SDL_SCALEMODE_PIXELART :
+           s_cfg.filter == FILTER_PIXELS ? SDL_SCALEMODE_NEAREST : SDL_SCALEMODE_LINEAR;
+}
+
 void window_apply(void) {
     if (!s_win) return;
     SDL_SetWindowFullscreen(s_win, s_cfg.fullscreen != 0);
-    SDL_SetTextureScaleMode(s_tex, s_cfg.filter == FILTER_SHARP ? SDL_SCALEMODE_PIXELART :
-                                   s_cfg.filter == FILTER_SMOOTH ? SDL_SCALEMODE_LINEAR : SDL_SCALEMODE_NEAREST);
+    SDL_SetTextureScaleMode(s_tex, scale_mode());
+    if (s_hi) SDL_SetTextureScaleMode(s_hi, scale_mode());
+    s_need_render = 1;
     s_vsync_on = s_cfg.sync != SYNC_OFF && SDL_SetRenderVSync(s_ren, 1);
     if (s_cfg.sync == SYNC_OFF) SDL_SetRenderVSync(s_ren, 0);
     update_refresh();
@@ -165,13 +182,65 @@ static void screenshot(SDL_FRect r) {
     fprintf(stderr, "[window] screenshot %s\n", path);
 }
 
+/* The picture for the frame just run (or again, after a setting changed):
+ * the console's own, or the frame renderer's at 2x-4x; "auto" is the
+ * smallest whole step at least as tall as the picture on screen, so the
+ * last scaling step is a small one. CRT needs at least 2x. */
+static void make_picture(void) {
+    if (!s_have_frame) return;
+    s_need_render = 0;
+    int crt = s_cfg.filter == FILTER_CRT, scale;
+    if (s_cfg.resolution == RES_AUTO || s_cfg.resolution == RES_ORIGINAL) {
+        int w, h;
+        SDL_GetRenderOutputSize(s_ren, &w, &h);
+        SDL_FRect r = game_rect(w, h);
+        scale = (int)SDL_ceilf(r.h / GAME_H - 0.01f);
+    } else {
+        scale = s_cfg.resolution - RES_2X + 2;
+    }
+    if (scale > RENDER_MAX_SCALE) scale = RENDER_MAX_SCALE;
+    if (scale < (crt ? 2 : 1)) scale = crt ? 2 : 1;
+    if (s_cfg.resolution == RES_ORIGINAL && !crt && s_cfg.filter != FILTER_EDGES) {
+        SDL_UpdateTexture(s_tex, NULL, s_last_fb, GAME_W * 4);
+        s_cur = s_tex;
+        return;
+    }
+    if (s_cfg.filter == FILTER_EDGES) scale = 4;              /* 1x, then Scale2x twice */
+    if (!s_hi || s_hi_scale != scale) {
+        if (s_hi) SDL_DestroyTexture(s_hi);
+        s_hi = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, GAME_W * scale, GAME_H * scale);
+        if (!s_hi) { fprintf(stderr, "[window] no %dx picture: %s\n", scale, SDL_GetError()); s_cur = s_tex; return; }
+        SDL_SetTextureScaleMode(s_hi, scale_mode());
+        s_hi_scale = scale;
+    }
+    void *pixels;
+    int pitch;
+    if (!SDL_LockTexture(s_hi, NULL, &pixels, &pitch)) { s_cur = s_tex; return; }
+    render_opts_t o = { scale, s_cfg.shrink == SHRINK_ORIGINAL ? RENDER_SHRINK_ORIGINAL : RENDER_SHRINK_TRUE, crt };
+    if (s_cfg.filter == FILTER_EDGES) {
+        static uint32_t one[GAME_W * GAME_H], two[GAME_W * 2 * GAME_H * 2];
+        const uint32_t *src = s_last_fb;
+        if (s_cfg.resolution != RES_ORIGINAL) {
+            o.scale = 1;
+            render_frame(ng_video_frame(), &o, one, GAME_W);
+            src = one;
+        }
+        render_scale2x(src, GAME_W, GAME_H, GAME_W, two, GAME_W * 2);
+        render_scale2x(two, GAME_W * 2, GAME_H * 2, GAME_W * 2, (uint32_t *)pixels, pitch / 4);
+    } else if (s_cfg.resolution == RES_ORIGINAL) render_from_fb(s_last_fb, &o, (uint32_t *)pixels, pitch / 4);
+    else render_frame(ng_video_frame(), &o, (uint32_t *)pixels, pitch / 4);
+    SDL_UnlockTexture(s_hi);
+    s_cur = s_hi;
+}
+
 static void draw(void) {
     int w, h;
     SDL_GetRenderOutputSize(s_ren, &w, &h);
     SDL_SetRenderDrawColor(s_ren, 0, 0, 0, 255);
     SDL_RenderClear(s_ren);
     SDL_FRect r = game_rect(w, h);
-    SDL_RenderTexture(s_ren, s_tex, NULL, &r);
+    if (s_need_render) make_picture();
+    SDL_RenderTexture(s_ren, s_cur, NULL, &r);
     if (s_shot_pending) { s_shot_pending = 0; screenshot(r); }
     int show_cursor_ui = SDL_GetTicksNS() - s_mouse_ns < 2500000000ull && s_mouse_ns;
     menu_draw(s_ren, w, h, show_cursor_ui);
@@ -348,6 +417,7 @@ static void handle(SDL_Event *e) {
     input_event(e);
     if (e->type == SDL_EVENT_QUIT || e->type == SDL_EVENT_WINDOW_CLOSE_REQUESTED) { s_quit = 1; return; }
     if (e->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED) update_refresh();
+    if (e->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED) s_need_render = 1;     /* "auto" may pick another size */
     if (e->type == SDL_EVENT_WINDOW_RESIZED && !s_cfg.fullscreen && !(SDL_GetWindowFlags(s_win) & SDL_WINDOW_MAXIMIZED)) {
         settings_set_int("window_width", e->window.data1);
         settings_set_int("window_height", e->window.data2);
@@ -407,6 +477,8 @@ static int win_open(const char *title, int scale) {
     s_ren = SDL_CreateRenderer(s_win, NULL);
     if (!s_ren) { fprintf(stderr, "error: cannot draw in the window: %s\n", SDL_GetError()); return -1; }
     s_tex = SDL_CreateTexture(s_ren, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, GAME_W, GAME_H);
+    s_cur = s_tex;
+    render_init(0);
     window_apply();
     fprintf(stderr, "[window] %s renderer, display %.2f Hz, vsync %s\n", SDL_GetRendererName(s_ren),
             s_refresh_hz, s_vsync_on ? "on" : "off");
@@ -446,7 +518,7 @@ static void win_audio(const int16_t *samples, size_t frames, int rate) {
 }
 
 static bool win_frame(const uint32_t *fb, ng_input_t *in) {
-    if (fb) SDL_UpdateTexture(s_tex, NULL, fb, GAME_W * 4);
+    if (fb) { s_last_fb = fb; s_have_frame = 1; s_need_render = 1; }
     int was_open = menu_is_open();
     for (;;) {
         run_test_events();
@@ -517,6 +589,8 @@ static void win_close(void) {
     settings_save();
     input_shutdown();
     if (s_audio) SDL_DestroyAudioStream(s_audio);
+    render_shutdown();
+    if (s_hi) SDL_DestroyTexture(s_hi);
     if (s_tex) SDL_DestroyTexture(s_tex);
     if (s_ren) SDL_DestroyRenderer(s_ren);
     if (s_win) SDL_DestroyWindow(s_win);

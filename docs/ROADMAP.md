@@ -115,11 +115,41 @@ Done as follows:
 - Not yet exercised: a memory card save from the game (it doesn't save in the first few minutes
   of play); full screen on a real display; Windows (built in phase 7's CI).
 
-## Phase 4 - renderer
+## Phase 4 - renderer (done, 2026-12-06)
 - A frame renderer from the sprite list (SCB1-4, fix map, palettes), GPU-drawn, pixel-identical to
   the scanline renderer at 1x (golden tests from headless runs).
 - Higher internal resolution: shrunk sprites with true scaling instead of dropped lines; sharp
   bilinear, CRT and smoothing filters.
+
+Done as follows:
+- **Toolkit hook**: `ng_video_frame()` is a copy of the sprite tables, fix map and palette taken
+  at line 240, once the frame's last line is drawn; `ng_video_live()` is the state at any moment;
+  `ng_video_gfx()` the decoded tiles and the shrink tables; frame and line observers (headless too)
+  for checks.
+- **What we found**: the game writes sprite tiles and the fix layer while the screen is drawn,
+  about 590 writes a frame, mostly in its top quarter (positions are written in VBlank); the timer
+  IRQ is never used, so nothing is a deliberate raster effect. The hardware shows such a change
+  from the line it lands on: 337 of 5600 frames in the play script are torn that way. A whole-frame
+  renderer draws them from their end state, untorn. Sprites are shrunk on 3210 of the 5600 frames
+  (up to 32 at once): distant fielders, the ball, transitions.
+- **Renderer** (`src/render.c`), on the CPU rather than the GPU: it is simpler to check exactly,
+  needs no shader toolchain on Linux or Windows, and is fast enough (8 threads: 0.04 ms a frame
+  at 1x, 0.31 ms at 4x; CRT adds about 0.45 ms). The LSPC's rules as the scanline renderer has
+  them: sticky chains, 96 sprites a line, wrap at 512, heights over 32, auto-animation, flips.
+  *Original* shrink goes through the L0 table and the 16-pixel patterns; *true* shrink maps each
+  output row and column back through the whole sprite (the same halves and mirroring as the L0
+  path), so at 2x-4x a shrunk sprite keeps detail the hardware dropped.
+- **Window**: Resolution *Auto* (the smallest whole step at least as tall as the picture on screen,
+  up to 4x), *2x*-*4x*, or *Original* (the scanline renderer's own picture, tearing and all).
+  Filters *CRT* (a beam profile per game line, wider on bright lines, and a 1-2-1 blur along the
+  row) and *Smooth edges* (Scale2x twice from 1x) join sharp, smooth and pixels. Settings redraw
+  the picture at once, also while paused.
+- **Checks** (`tests/render_test.sh`, `--render-check`): before each visible line, the frame
+  renderer draws that line from the live state, and all 5600 frames of the play script match the
+  scanline renderer exactly. At 3x, the original shrink gives the 1x frame in 3x3 blocks on every
+  frame, and so does the true shrink on all 2390 frames without shrunk sprites.
+- Not done: a GPU path (not needed for speed; phase 5 may still want one at very high refresh
+  rates), widescreen.
 
 ## Phase 5 - 120/144 Hz
 Keep the last two game frames, draw in-betweens at the display's rate by interpolating each sprite

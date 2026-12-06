@@ -64,7 +64,7 @@ index feeaf77..bdae6b1 100644
  }
  /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
 diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
-index 1ec5485..3477dc0 100644
+index 1ec5485..2f9aa05 100644
 --- a/include/neogeorecomp/neogeo.h
 +++ b/include/neogeorecomp/neogeo.h
 @@ -11,6 +11,7 @@
@@ -75,7 +75,7 @@ index 1ec5485..3477dc0 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -65,6 +66,54 @@ enum {
+@@ -65,6 +66,88 @@ enum {
  int ng_main(int argc, char **argv, const ng_game_t *game,
              const ng_func_entry_t *funcs, size_t nfuncs);
  
@@ -126,6 +126,40 @@ index 1ec5485..3477dc0 100644
 +
 +int ng_main_cd(int argc, char **argv, const ng_cd_game_t *game,
 +               const ng_func_entry_t *funcs, size_t nfuncs);
++
++/* ---- what a frame is drawn from, for a renderer of the game's own ----
++ * ng_video_frame() is a copy taken once the frame's last visible line is
++ * drawn (before VBlank), so it is the frame the window is given next, with
++ * every change the game made to it while it was on screen. The scanline
++ * renderer's `fb` shows such changes only from the line they were made on,
++ * as the hardware does. ng_video_live() is the state at this moment. */
++typedef struct {
++    const uint16_t *vram;        /* VRAM words $0000-$85FF: SCB1, fix map, SCB2-4 */
++    const uint32_t *pens;        /* the palette bank in use, 4096 ARGB */
++    uint8_t  anim;               /* auto-animation counter */
++    uint8_t  show_video, show_sprites, show_fix;
++} ng_video_frame_t;
++
++typedef struct {
++    const uint8_t *spr;          /* sprite tiles, decoded: 256 bytes each, a byte per pixel */
++    uint32_t       spr_mask;     /* tile numbers are masked with this */
++    const uint8_t *fix;          /* fix tiles: 64 bytes each */
++    size_t         fix_tiles;
++    const uint8_t *zoom_rom;     /* the L0 table, 64 KB: [shrink << 8 | line] = tile << 4 | row */
++    const uint8_t *zoom_x;       /* [shrink * 16 + pixel]: 1 if the pixel is drawn */
++} ng_video_gfx_t;
++
++const ng_video_frame_t *ng_video_frame(void);
++void ng_video_live(ng_video_frame_t *out);
++void ng_video_gfx(ng_video_gfx_t *out);
++
++/* Called before each visible line (0-223) is drawn, headless too: with
++ * ng_video_live(), a line-by-line check of another renderer. */
++void ng_set_line_observer(void (*fn)(int line, void *user), void *user);
++
++/* Called with each frame as the scanline renderer drew it, headless too
++ * (golden tests); after the frame's emulation, before the window sees it. */
++void ng_set_frame_observer(void (*fn)(long frame, const uint32_t *fb, void *user), void *user);
 +
  #ifdef __cplusplus
  }
@@ -1198,7 +1232,7 @@ index adf6bfd..7528760 100644
          break;
      case 0xE: break;   /* TIMERSTOP only matters on PAL boards */
 diff --git a/src/neogeo.c b/src/neogeo.c
-index 3d16236..ed598b0 100644
+index 3d16236..575b89e 100644
 --- a/src/neogeo.c
 +++ b/src/neogeo.c
 @@ -25,7 +25,8 @@ static uint32_t s_fb[NG_SCREEN_W * NG_SCREEN_H];
@@ -1242,7 +1276,30 @@ index 3d16236..ed598b0 100644
          else if (!strcmp(a, "--screenshot") && next) {
              const char *colon = strchr(next, ':');
              if (!colon || o->nshots == MAX_SHOTS) { usage(argv[0]); return -1; }
-@@ -184,7 +195,7 @@ static void run_frame(void) {
+@@ -167,11 +178,22 @@ static void run_until(int64_t t) {
+     }
+ }
+ 
++static void (*s_line_observer)(int, void *);
++static void *s_line_observer_user;
++
++void ng_set_line_observer(void (*fn)(int, void *), void *user) {
++    s_line_observer = fn;
++    s_line_observer_user = user;
++}
++
+ static void run_frame(void) {
+     int64_t fs = ng_frame_start;
+     for (int line = 0; line < NG_LINES_PER_FRAME; line++) {
+         int64_t ls = fs + (int64_t)line * NG_CLOCKS_PER_LINE;
+         run_until(ls);
++        if (line == NG_VBLANK_LINE) video_capture_frame();
++        if (line >= NG_FIRST_VISIBLE && line < NG_VBLANK_LINE && s_line_observer)
++            s_line_observer(line - NG_FIRST_VISIBLE, s_line_observer_user);
+         if (line >= NG_FIRST_VISIBLE && line < NG_VBLANK_LINE)
+             video_render_line(line - NG_FIRST_VISIBLE, s_fb + (line - NG_FIRST_VISIBLE) * NG_SCREEN_W);
+         if (line == NG_VBLANK_LINE) {
+@@ -184,7 +206,7 @@ static void run_frame(void) {
      audio_sync();
  }
  
@@ -1251,7 +1308,7 @@ index 3d16236..ed598b0 100644
      ng_cycles = 0;
      ng_frame_start = 0;
      bus_reset();
-@@ -193,8 +204,59 @@ static void power_on(void) {
+@@ -193,8 +215,67 @@ static void power_on(void) {
      video_set_fix_bios(1);
      audio_select_bios_rom(1);
      audio_reset();
@@ -1262,6 +1319,13 @@ index 3d16236..ed598b0 100644
 +}
 +
 +static int s_effects_volume = 100;
++static void (*s_observer)(long, const uint32_t *, void *);
++static void *s_observer_user;
++
++void ng_set_frame_observer(void (*fn)(long, const uint32_t *, void *), void *user) {
++    s_observer = fn;
++    s_observer_user = user;
++}
 +
 +void ng_set_volume(int music, int effects) {
 +    cdda_set_volume(music);
@@ -1286,6 +1350,7 @@ index 3d16236..ed598b0 100644
 +        script_input(frame, &in);
 +        io_set_inputs(&in);
 +        run_frame();
++        if (s_observer) s_observer(frame, s_fb, s_observer_user);
 +        size_t n = audio_take_samples(samples, 4096);
 +        if (s_effects_volume != 100)
 +            for (size_t i = 0; i < n * 2; i++) {
@@ -1313,7 +1378,7 @@ index 3d16236..ed598b0 100644
  }
  
  int ng_main(int argc, char **argv, const ng_game_t *game,
-@@ -230,7 +292,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -230,7 +311,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
          vroms[nv] = v;
      }
  
@@ -1322,7 +1387,7 @@ index 3d16236..ed598b0 100644
      bus_init(&board);
      io_reset(1);
      video_load(crom, game->crom_size, srom, srom_sz, sfix, lo);
-@@ -238,37 +300,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -238,37 +319,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
      audio_init(m1, m1_sz, sm1, vroms, vsizes, nv);
      exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
      exec_set_verify(o.verify);
@@ -1410,7 +1475,7 @@ index 3d16236..ed598b0 100644
 +    return rc;
  }
 diff --git a/src/ng_internal.h b/src/ng_internal.h
-index 7031a9e..12f0d93 100644
+index 7031a9e..d70818d 100644
 --- a/src/ng_internal.h
 +++ b/src/ng_internal.h
 @@ -24,7 +24,8 @@
@@ -1431,7 +1496,7 @@ index 7031a9e..12f0d93 100644
  uint16_t lspc_read(uint32_t addr);
  void     lspc_write(uint32_t addr, uint16_t v);
  void     lspc_vblank(void);              /* IRQ1 time: auto-anim + timer autoload */
-@@ -54,13 +56,16 @@ void     pal_select_bank(int bank);
+@@ -54,13 +56,17 @@ void     pal_select_bank(int bank);
  
  /* ---- renderer (video.c) ---- */
  int  video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_t srom_size,
@@ -1441,6 +1506,7 @@ index 7031a9e..12f0d93 100644
 +void video_set_layers(int video, int sprites, int fix);   /* Neo Geo CD BIOSF_VIDEOEN */
 +void video_make_zoom_rom(uint8_t *out);  /* 64 KB L0 table, identical to 000-lo.lo's */
  void video_render_line(int line, uint32_t *row);   /* line 0..223 */
++void video_capture_frame(void);                    /* for ng_video_frame() */
  void video_shutdown(void);
  
  /* ---- I/O ports, system latch, RTC (io.c) ---- */
@@ -1449,7 +1515,7 @@ index 7031a9e..12f0d93 100644
  uint8_t io_read8(uint32_t addr);
  void    io_write8(uint32_t addr, uint8_t v);
  void    io_set_inputs(const ng_input_t *in);
-@@ -68,6 +73,8 @@ void    io_set_inputs(const ng_input_t *in);
+@@ -68,6 +74,8 @@ void    io_set_inputs(const ng_input_t *in);
  /* ---- audio: Z80 + YM2610 (audio.c) ---- */
  int     audio_init(const uint8_t *m1, size_t m1_size, const uint8_t *sm1,
                     const uint8_t *const *vroms, const size_t *vrom_sizes, int nvrom);
@@ -1458,7 +1524,7 @@ index 7031a9e..12f0d93 100644
  void    audio_reset(void);
  void    audio_sync(void);                /* run the Z80 up to ng_cycles */
  void    audio_command(uint8_t cmd);      /* 68k write to $320000 */
-@@ -79,6 +86,7 @@ void    audio_shutdown(void);
+@@ -79,6 +87,7 @@ void    audio_shutdown(void);
  
  /* ---- execution engine (exec.c) ---- */
  void exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only);
@@ -1466,7 +1532,7 @@ index 7031a9e..12f0d93 100644
  void exec_reset(void);
  void exec_run(int64_t until);            /* run the 68000 until ng_cycles >= until */
  void exec_report(void);
-@@ -88,6 +96,18 @@ void exec_irq_changed(void);            /* an IRQ line changed (tell Musashi if
+@@ -88,6 +97,18 @@ void exec_irq_changed(void);            /* an IRQ line changed (tell Musashi if
  void exec_event_changed(int64_t at);    /* an event was scheduled; end the slice early if needed */
  extern uint64_t exec_native_blocks, exec_interp_instrs;
  
@@ -1663,7 +1729,7 @@ index 6ebaa9a..c6f288c 100644
 +
  #endif
 diff --git a/src/video.c b/src/video.c
-index 8896d12..422016e 100644
+index 8896d12..0443744 100644
 --- a/src/video.c
 +++ b/src/video.c
 @@ -14,6 +14,9 @@
@@ -1718,7 +1784,7 @@ index 8896d12..422016e 100644
  /* ---- loading ---- */
  
  static void decode_sprites(const uint8_t *crom, size_t size) {
-@@ -122,14 +153,22 @@ int video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_
+@@ -122,20 +153,62 @@ int video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_
      decode_sprites(crom, crom_size);
      s_fix_cart = decode_fix(srom, srom_size);
      s_fix_cart_tiles = srom_size / 32;
@@ -1744,7 +1810,47 @@ index 8896d12..422016e 100644
  
  void video_shutdown(void) {
      free(s_spr); free(s_fix_cart); free(s_fix_bios);
-@@ -220,8 +259,9 @@ static void draw_fix(int scanline, uint32_t *row) {
+     s_spr = s_fix_cart = s_fix_bios = NULL;
+ }
+ 
++/* ---- for other renderers (neogeo.h) ---- */
++
++static ng_video_frame_t s_frame;
++static uint16_t s_frame_vram[0x8600];
++static uint32_t s_frame_pens[0x1000];
++
++void ng_video_live(ng_video_frame_t *out) {
++    out->vram = lspc_vram;
++    out->pens = s_pens[s_pal_bank];
++    out->anim = lspc_anim_counter;
++    out->show_video = (uint8_t)s_show_video;
++    out->show_sprites = (uint8_t)s_show_sprites;
++    out->show_fix = (uint8_t)s_show_fix;
++}
++
++void video_capture_frame(void) {
++    ng_video_live(&s_frame);
++    memcpy(s_frame_vram, lspc_vram, sizeof(s_frame_vram));
++    memcpy(s_frame_pens, s_frame.pens, sizeof(s_frame_pens));
++    s_frame.vram = s_frame_vram;
++    s_frame.pens = s_frame_pens;
++}
++
++const ng_video_frame_t *ng_video_frame(void) { return &s_frame; }
++
++void ng_video_gfx(ng_video_gfx_t *out) {
++    out->spr = s_spr;
++    out->spr_mask = s_spr_tiles_mask;
++    out->fix = s_fix_use_bios ? s_fix_bios : s_fix_cart;
++    out->fix_tiles = s_fix_use_bios ? 0x20000 / 32 : s_fix_cart_tiles;
++    out->zoom_rom = s_zoom_rom;
++    out->zoom_x = &s_zoom_x[0][0];
++}
++
+ /* ---- rendering ---- */
+ 
+ static int on_line(int scanline, int y, int rows) {
+@@ -220,8 +293,9 @@ static void draw_fix(int scanline, uint32_t *row) {
  
  void video_render_line(int line, uint32_t *row) {
      int scanline = line + NG_FIRST_VISIBLE;
