@@ -1,0 +1,149 @@
+# Builds the release on every push and pull request: the Linux AppImage and tarball (in the build
+# container, packaging/Containerfile) and the Windows zip (cross-compiled with llvm-mingw), and
+# checks that each kit links with its toolchain. No game files are anywhere near it: the game is
+# built on the player's PC from their own disc image.
+#
+# A tag v* (v0.1.0, say) also makes a draft GitHub release with the three files: publish it by
+# hand once it's looked at. RecompLauncher installs every published release, and each one runs
+# the setup step again (the build), so tag only what players should get.
+name: Build
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0          # git describe names the version
+
+      - name: neogeorecomp and libchdr, at their pins, with our patches
+        run: scripts/setup.sh
+
+      - name: The build container's tag
+        id: container
+        run: echo "tag=sb2020-build:$(sha256sum packaging/Containerfile | cut -c1-12)" >>"$GITHUB_OUTPUT"
+
+      - uses: docker/setup-buildx-action@v4
+
+      # About 10 minutes when packaging/Containerfile changes; cached otherwise
+      - name: The build container
+        uses: docker/build-push-action@v7
+        with:
+          context: packaging
+          file: packaging/Containerfile
+          tags: ${{ steps.container.outputs.tag }}
+          load: true
+          cache-from: type=gha,scope=sb2020-build
+          cache-to: type=gha,scope=sb2020-build,mode=max
+
+      - name: The Linux release
+        env:
+          SB2020_CONTAINER_ENGINE: docker
+        run: packaging/build_linux.sh
+
+      - name: Check it
+        run: |
+          app=$(ls dist/*-linux-x86_64.AppImage)
+          cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/$app" --appimage-extract >/dev/null && cd "$GITHUB_WORKSPACE"
+          root=$RUNNER_TEMP/squashfs-root
+          "$root/AppRun" --version
+          help=$("$root/AppRun" --help)
+          grep -q -- '--prepare' <<<"$help"
+          # A file that isn't the game is refused, with RecompLauncher's line
+          set +e
+          out=$("$root/AppRun" --prepare --disc=README.md --data="$RUNNER_TEMP/data" --progress 2>&1); rc=$?
+          set -e
+          echo "$out"
+          [ "$rc" = 5 ] && grep -q '^wrong-input game ' <<<"$out"
+          packaging/check_kit.sh linux "$root/usr/lib/super-baseball-2020-recomp"
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: linux
+          path: |
+            dist/*.AppImage
+            dist/*.tar.xz
+          retention-days: 14
+          if-no-files-found: error
+
+  windows:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: neogeorecomp and libchdr, at their pins, with our patches
+        run: scripts/setup.sh
+
+      - name: Ninja
+        run: sudo apt-get install -y --no-install-recommends ninja-build
+
+      # llvm-mingw (both releases: the cross-compiler and the one the zip carries) and SDL3 built
+      # with it, with SDL's source, whose licence goes in the notices
+      - name: The cross-compiler and SDL3 for Windows, from an earlier run
+        uses: actions/cache@v5
+        with:
+          path: |
+            third_party/llvm-mingw
+            third_party/win64
+            third_party/downloads
+          key: windows-deps-${{ hashFiles('packaging/build_windows.sh', 'packaging/Containerfile', 'cmake/llvm-mingw.cmake') }}
+
+      - name: The Windows release
+        run: packaging/build_windows.sh
+
+      - name: Check it
+        run: packaging/check_kit.sh windows dist/windows/*-windows-x64/bundle
+
+      - uses: actions/upload-artifact@v5
+        with:
+          name: windows
+          path: dist/*.zip
+          retention-days: 14
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [linux, windows]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          merge-multiple: true
+      - name: A draft release with the three files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          ls -la dist
+          {
+            echo "2020 Super Baseball (Neo Geo CD), recompiled: $TAG."
+            echo
+            echo "Needs your own disc image (.chd, or .cue with its .bin files). The first start builds the game"
+            echo "from it on your PC (about a minute); RecompLauncher does that as its setup step."
+            echo
+            echo "- Linux (x86-64, glibc 2.35 or newer: SteamOS, Ubuntu 22.04+, Debian 12+, Fedora, Arch):"
+            echo "  the AppImage, or the same folder as a tarball"
+            echo "- Windows 10 (1903) or 11, x64: the zip"
+          } >"$RUNNER_TEMP/notes.md"
+          gh release create "$TAG" --draft --verify-tag --title "2020 Super Baseball $TAG" \
+            --notes-file "$RUNNER_TEMP/notes.md" dist/*.AppImage dist/*.tar.xz dist/*.zip

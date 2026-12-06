@@ -26,6 +26,9 @@ static void base_dir(char *out, size_t n, const char *xdg, const char *fallback)
 
 void paths_init(const char *user_dir) {
     char config[1024];
+    /* RecompLauncher's data folder for the game ({data}): everything goes there, as --user-dir */
+    const char *launcher = getenv("RECOMPLAUNCHER_DATA");
+    if (!user_dir && launcher && *launcher) user_dir = launcher;
     if (user_dir) {
         snprintf(s_user, sizeof(s_user), "%s", user_dir);
         snprintf(config, sizeof(config), "%s", user_dir);

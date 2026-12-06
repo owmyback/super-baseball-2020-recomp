@@ -90,8 +90,14 @@ static int pick(const char *v, const char *const *names, int n, int def) {
     return def;
 }
 
+/* Started from RecompLauncher's Big Picture mode: full screen, without changing the player's own
+ * choice in settings.ini, until they leave full screen themselves */
+static int s_fs_forced;
+
 static void load_config(void) {
     s_cfg.fullscreen = settings_get_int("fullscreen", 0, 0, 1);
+    const char *mode = getenv("RECOMPLAUNCHER_MODE");
+    if (!s_cfg.fullscreen && mode && !strcmp(mode, "bigpicture")) s_cfg.fullscreen = s_fs_forced = 1;
     s_cfg.aspect = pick(settings_get("aspect", NULL), k_aspect, ASPECT_COUNT, ASPECT_TV);
     s_cfg.filter = pick(settings_get("filter", NULL), k_filter, FILTER_COUNT, FILTER_SHARP);
     s_cfg.resolution = pick(settings_get("resolution", NULL), k_resolution, RES_COUNT, RES_AUTO);
@@ -106,7 +112,8 @@ static void load_config(void) {
 }
 
 static void save_config(void) {
-    settings_set_int("fullscreen", s_cfg.fullscreen);
+    if (!s_cfg.fullscreen) s_fs_forced = 0;
+    settings_set_int("fullscreen", s_fs_forced ? 0 : s_cfg.fullscreen);
     settings_set("aspect", k_aspect[s_cfg.aspect]);
     settings_set("filter", k_filter[s_cfg.filter]);
     settings_set("resolution", k_resolution[s_cfg.resolution]);

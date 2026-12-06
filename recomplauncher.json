@@ -1,0 +1,192 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "2020 Super Baseball",
+  "repo": "owmyback/super-baseball-2020-recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "role": "game",
+      "label": "Your disc image of 2020 Super Baseball (Neo Geo CD, Japan): a .chd, or the .cue with its .bin files beside it",
+      "help": "Made from your own disc. The game is built from it on your PC, and plays its music from it.",
+      "formats": [
+        { "type": "file", "extensions": ["chd"] },
+        { "type": "file", "extensions": ["cue"] }
+      ]
+    }
+  ],
+  "prepare": {
+    "program": ["super-baseball-2020-recomp-linux-x86_64.AppImage", "AppRun", "super-baseball-2020-recomp.exe"],
+    "args": ["--prepare", "--disc={input:game}", "--progress"],
+    "label": "Building the game from your disc image (about a minute)",
+    "done": ["{data}/build/build.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["super-baseball-2020-recomp-linux-x86_64.AppImage", "AppRun", "super-baseball-2020-recomp.exe"]
+  },
+  "config": [
+    { "id": "main", "format": "ini", "file": [{ "path": "{data}/settings.ini" }] }
+  ],
+  "groups": [
+    { "id": "Advanced", "advanced": true }
+  ],
+  "settings": [
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "help": "The game's own English text (menus, teams, players), or its original Japanese.",
+      "choices": [
+        { "label": "English", "set": { "language": "english" } },
+        { "label": "Japanese", "set": { "language": "japanese" } }
+      ],
+      "defaults": { "language": "english" }
+    },
+    {
+      "id": "fullscreen",
+      "label": "Window Mode",
+      "group": "Display",
+      "help": "F11 or Alt+Enter switches in the game too. Big Picture mode always starts full screen.",
+      "choices": [
+        { "label": "Window", "set": { "fullscreen": "0" } },
+        { "label": "Full Screen", "set": { "fullscreen": "1" } }
+      ],
+      "defaults": { "fullscreen": "0" }
+    },
+    {
+      "id": "aspect",
+      "label": "Picture Shape",
+      "group": "Display",
+      "help": "4:3 is a TV's shape, as the console showed it. Square pixels is the art's own shape, a little wider.",
+      "choices": [
+        { "label": "4:3", "set": { "aspect": "tv" } },
+        { "label": "Square Pixels", "set": { "aspect": "square" } },
+        { "label": "Stretch", "set": { "aspect": "stretch" } }
+      ],
+      "defaults": { "aspect": "tv" }
+    },
+    {
+      "id": "resolution",
+      "label": "Resolution",
+      "group": "Display",
+      "help": "What the picture is drawn at. Auto fits your screen (2x to 4x); Original is the console's own 320x224, line by line.",
+      "choices": [
+        { "label": "Auto", "set": { "resolution": "auto" } },
+        { "label": "Original", "set": { "resolution": "original" } },
+        { "label": "2x", "set": { "resolution": "2x" } },
+        { "label": "3x", "set": { "resolution": "3x" } },
+        { "label": "4x", "set": { "resolution": "4x" } }
+      ],
+      "defaults": { "resolution": "auto" }
+    },
+    {
+      "id": "filter",
+      "label": "Filter",
+      "group": "Display",
+      "help": "Sharp keeps pixels even at any size. CRT draws scanlines like a TV's beam. Smooth Edges rounds diagonals.",
+      "choices": [
+        { "label": "Sharp", "set": { "filter": "sharp" } },
+        { "label": "Smooth", "set": { "filter": "smooth" } },
+        { "label": "Pixels", "set": { "filter": "pixels" } },
+        { "label": "CRT", "set": { "filter": "crt" } },
+        { "label": "Smooth Edges", "set": { "filter": "edges" } }
+      ],
+      "defaults": { "filter": "sharp" }
+    },
+    {
+      "id": "motion",
+      "label": "Motion",
+      "group": "Display",
+      "help": "Smooth draws in-between frames on a 120, 144 or 240 Hz display, so movement steps evenly. It shows the picture one game frame (17 ms) later.",
+      "choices": [
+        { "label": "Smooth", "set": { "motion": "smooth" } },
+        { "label": "Off", "set": { "motion": "off" } }
+      ],
+      "defaults": { "motion": "smooth" }
+    },
+    {
+      "id": "sync",
+      "label": "Sync",
+      "group": "Display",
+      "help": "Vsync shows each frame at your display's refresh. Variable Refresh is for FreeSync and G-Sync displays. Off may tear.",
+      "choices": [
+        { "label": "Vsync", "set": { "sync": "vsync" } },
+        { "label": "Variable Refresh", "set": { "sync": "vrr" } },
+        { "label": "Off", "set": { "sync": "off" } }
+      ],
+      "defaults": { "sync": "vsync" }
+    },
+    {
+      "id": "music_volume",
+      "label": "Music Volume",
+      "group": "Sound",
+      "slider": { "key": "music_volume", "min": 0, "max": 100, "step": 5, "format": "%d" },
+      "defaults": { "music_volume": "100" }
+    },
+    {
+      "id": "effects_volume",
+      "label": "Effects Volume",
+      "group": "Sound",
+      "slider": { "key": "effects_volume", "min": 0, "max": 100, "step": 5, "format": "%d" },
+      "defaults": { "effects_volume": "100" }
+    },
+    {
+      "id": "shrink",
+      "label": "Shrunk Sprites",
+      "group": "Advanced",
+      "help": "Smooth scales distant players and the ball whole, keeping their detail. Original drops lines and pixels as the hardware did.",
+      "choices": [
+        { "label": "Smooth", "set": { "shrink": "smooth" } },
+        { "label": "Original", "set": { "shrink": "original" } }
+      ],
+      "defaults": { "shrink": "smooth" }
+    },
+    {
+      "id": "integer_scale",
+      "label": "Integer Scaling",
+      "group": "Advanced",
+      "help": "Only whole-number sizes, with a border around the picture.",
+      "choices": [
+        { "label": "Off", "set": { "integer_scale": "0" } },
+        { "label": "On", "set": { "integer_scale": "1" } }
+      ],
+      "defaults": { "integer_scale": "0" }
+    },
+    {
+      "id": "pacing",
+      "label": "Speed",
+      "group": "Advanced",
+      "help": "Original runs at the Neo Geo's 59.19 Hz. Match Display runs at your display's rate when it's close (60, 120, 240 Hz: 1.4% faster), for evenly spaced frames.",
+      "choices": [
+        { "label": "Original", "set": { "pacing": "original" } },
+        { "label": "Match Display", "set": { "pacing": "display" } }
+      ],
+      "defaults": { "pacing": "original" }
+    }
+  ],
+  "saves": [
+    "{data}/saves",
+    "{data}/achievements.txt",
+    "{data}/settings.ini"
+  ],
+  "folders": {
+    "game": [{ "path": "{data}/build" }],
+    "saves": [{ "path": "{data}/saves" }],
+    "logs": [{ "path": "{data}/logs" }],
+    "screenshots": [{ "path": "{data}/screenshots" }]
+  },
+  "actions": [
+    { "id": "screenshots", "label": "Open Screenshots", "help": "F12 in the game saves the picture you see.", "open": "screenshots" }
+  ],
+  "exit_codes": {
+    "0": "ok",
+    "3": "Your disc image can't be read. Choose it again on the game's page.",
+    "7": "The game isn't built yet. Set it up again from your disc image.",
+    "8": "Building the game failed. The details are in build.log, in the game's build folder."
+  },
+  "system": {
+    "linux": { "glibc": "2.35" },
+    "windows": { "version": "10.0.18362" }
+  }
+}

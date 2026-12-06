@@ -3,7 +3,8 @@
  * Linux:   settings  $XDG_CONFIG_HOME/super-baseball-2020-recomp/settings.ini
  *          files     $XDG_DATA_HOME/super-baseball-2020-recomp/{saves,screenshots,logs}
  * Windows: both in   %LOCALAPPDATA%\super-baseball-2020-recomp
- * --user-dir DIR puts everything, settings.ini included, in DIR.
+ * --user-dir DIR puts everything, settings.ini included, in DIR; so does RECOMPLAUNCHER_DATA
+ * (RecompLauncher's data folder for the game) when there's no --user-dir.
  *
  * settings.ini is flat "key = value" lines, which RecompLauncher edits too:
  * lines this program doesn't know are kept as they are. */

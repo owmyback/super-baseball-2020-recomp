@@ -232,12 +232,36 @@ Done as follows (`docs/achievements.md` has the list and the addresses):
 - Not done: Neo Geo isn't one of the spec's consoles yet (`ngcd` is our guess); purchases by the
   player were only checked through the computer's (the bot never had the money).
 
-## Phase 7 - release
+## Phase 7 - release (built, 2026-12-06)
 - Installer: takes the `.chd` or `.cue`/`.bin`, checks it (data file SHA-1s; in C, so no Python
   needed), keeps it for the music, recompiles and builds on the player's machine, as Backbreaker
   does.
 - `recomplauncher.json` with `inputs[].formats` for `.chd` and `.cue`; settings, saves, folders.
 - Linux AppImage and Windows zip; CI for both.
+
+Done as follows (`docs/release.md` has all of it):
+- **One program** (`installer/`), as RecompLauncher's guide asks: `--prepare` builds (the
+  launcher's setup step, with `progress` and `wrong-input` lines), no arguments plays (building
+  first if needed). It checks the 9 files `IPL.TXT` loads, keeps the image in its data folder
+  (hard link or copy; a CUE's tracks renamed and its sheet rewritten), runs neogeorecomp's
+  generator on itself (`--recompile`), compiles the 9 C files in parallel with the bundled clang
+  and links them with the kit. 3 seconds; a new release builds again from the kept image.
+- **The kit**: the runtime as static libraries (the game's own code built with
+  `SB2020_RECOMPILED`, neogeorecomp, cores, libchdr, SDL3) and its link arguments, installed by
+  CMake (`--component kit`).
+- **Linux**: built in an Ubuntu 22.04 container with clang 23; the AppImage carries clang, lld and
+  a glibc 2.35 sysroot, so the game it builds runs on 22.04 and anything newer. 96 MB (the
+  tarball 66 MB). Built and played (verified headless) in clean Ubuntu 22.04/24.04, Debian 12/13,
+  Fedora 45 and Arch containers.
+- **Windows**: cross-compiled with llvm-mingw; the zip carries llvm-mingw's Windows release, cut
+  down. 75 MB. Built and played under Wine, achievements channel (named pipe) included.
+- **The game under the launcher**: its files in `RECOMPLAUNCHER_DATA`; `RECOMPLAUNCHER_MODE=bigpicture`
+  starts it full screen without saving that as the player's choice.
+- **CI**: `.github/workflows/build.yml` builds and checks both on every push; a `v*` tag makes a
+  draft release.
+- Not done: a real Windows PC, a Steam Deck and RecompLauncher itself; a licence for this
+  repository (the owner's choice); the console id `ngcd` and the game id with the launcher's
+  maintainers.
 
 ## Later / open
 - Widescreen (sprites parked off-screen, 320-wide culling, 40-column fix layer): per-scene patches.

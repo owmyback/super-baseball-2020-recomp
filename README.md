@@ -28,9 +28,19 @@ controls and language (the game's own English text, or Japanese). The picture is
 players) keep their detail; it matches the console's picture line for line at 1x. On a 120, 144
 or 240 Hz display it draws in-between frames, moving each object part of the way to its next
 place. 25 achievements of our own (`docs/achievements.md`) are reported to RecompLauncher and
-listed in the menu. Next: the release (phase 7).
+listed in the menu. Phase 7, the release, is built: a Linux AppImage (and tarball) and a Windows
+zip that build the game on the player's PC from their disc image, with RecompLauncher's
+`recomplauncher.json` and CI for both (`docs/release.md`).
 
-## Getting started (Linux)
+## Playing a release
+Download the AppImage (Linux) or the zip (Windows) from the releases, or install it with
+RecompLauncher, which asks for your disc image and builds the game as its setup step. Without the
+launcher, start `super-baseball-2020-recomp` (Windows: `super-baseball-2020-recomp.exe`, or drop
+the `.chd`/`.cue` on it): the first time it asks for your disc image, checks it, keeps a copy
+(the music is read from it) and builds the game in a few seconds with the compiler it carries.
+Nothing of the game is in the download. `docs/release.md` has the details.
+
+## Building from source (Linux)
 Needs git, CMake 3.20+, Ninja or make, a C/C++ compiler and SDL 3.2 or newer (Fedora: `SDL3-devel`;
 Debian/Ubuntu: `libsdl3-dev`).
 ```
@@ -96,7 +106,8 @@ the display follows at 59.19 Hz. *Off* times the frames itself and may tear. Spe
 runs the game at the display's rate where one is close (60, 120, 240 Hz: 1.4% fast) for evenly
 spaced frames; the music follows.
 
-Your files (`--user-dir DIR` puts them all in DIR):
+Your files (`--user-dir DIR` puts them all in DIR; from RecompLauncher, its data folder,
+`RECOMPLAUNCHER_DATA`):
 - Linux: `~/.config/super-baseball-2020-recomp/settings.ini`, and `saves/` (the memory card),
   `screenshots/` and `logs/` in `~/.local/share/super-baseball-2020-recomp/`
 - Windows: all of them in `%LOCALAPPDATA%\super-baseball-2020-recomp\`
@@ -134,11 +145,17 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
 - `achievements/` - `sb2020.json`, the list RecompLauncher hosts (`sb2020 --achievements-json`)
 - `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS, CD audio) and to
                  Musashi
+- `installer/` - `super-baseball-2020-recomp`, the program players start: checks the disc image,
+                 keeps it, builds the game with the bundled toolchain, starts it (`docs/release.md`)
+- `packaging/` - the release: `build_linux.sh` (in the `Containerfile`), `build_windows.sh`
+                 (llvm-mingw; `cmake/llvm-mingw.cmake`), `check_kit.sh`, `notices.sh`, READMEs
+- `recomplauncher.json` - RecompLauncher's description of the game: inputs, setup, settings, saves
 - `scripts/`   - `setup.sh`: fetches neogeorecomp and libchdr at pinned revisions, applies patches
 - `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`, `ach_test.c`
 - `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis),
-                 `achievements.md` (the list, and how the game is watched for it)
+                 `achievements.md` (the list, and how the game is watched for it), `release.md`
 - `tools/`     - `extract_disc.py` (the data files out of a CHD/CUE/ISO, SHA-1 checked),
                  `find_code.py` (68000 code discovery; needs `capstone`), `launcher_stand_in.py`
-- `third_party/` - neogeorecomp and libchdr, fetched by `setup.sh` (gitignored)
+- `third_party/` - neogeorecomp and libchdr, fetched by `setup.sh`; llvm-mingw and SDL3 for
+                 Windows, by `build_windows.sh` (gitignored)
 - `game/`      - extracted disc files, if you use them (gitignored, copyrighted)

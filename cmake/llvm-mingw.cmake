@@ -1,0 +1,23 @@
+# Cross-compiling for Windows (x86-64, UCRT) with llvm-mingw, as packaging/build_windows.sh does:
+#   packaging/build_windows.sh --deps   # llvm-mingw in third_party/llvm-mingw, SDL3 in third_party/win64
+#   cmake -S . -B build-win -G Ninja -DCMAKE_TOOLCHAIN_FILE=cmake/llvm-mingw.cmake -DCMAKE_BUILD_TYPE=Release
+set(CMAKE_SYSTEM_NAME Windows)
+set(CMAKE_SYSTEM_PROCESSOR x86_64)
+get_filename_component(_sb_root "${CMAKE_CURRENT_LIST_DIR}/.." ABSOLUTE)
+set(LLVM_MINGW "${_sb_root}/third_party/llvm-mingw" CACHE PATH "llvm-mingw")
+set(SB2020_WIN64 "${_sb_root}/third_party/win64" CACHE PATH "Windows builds of the libraries (SDL3)")
+set(_sb_exe "")
+if(CMAKE_HOST_SYSTEM_NAME STREQUAL "Windows")
+    set(_sb_exe ".exe")
+endif()
+set(CMAKE_C_COMPILER "${LLVM_MINGW}/bin/x86_64-w64-mingw32-clang${_sb_exe}")
+set(CMAKE_CXX_COMPILER "${LLVM_MINGW}/bin/x86_64-w64-mingw32-clang++${_sb_exe}")
+set(CMAKE_RC_COMPILER "${LLVM_MINGW}/bin/x86_64-w64-mingw32-windres${_sb_exe}")
+set(CMAKE_AR "${LLVM_MINGW}/bin/llvm-ar${_sb_exe}" CACHE FILEPATH "")
+set(CMAKE_RANLIB "${LLVM_MINGW}/bin/llvm-ranlib${_sb_exe}" CACHE FILEPATH "")
+set(CMAKE_FIND_ROOT_PATH "${LLVM_MINGW}/x86_64-w64-mingw32" "${SB2020_WIN64}")
+list(APPEND CMAKE_PREFIX_PATH "${LLVM_MINGW}/x86_64-w64-mingw32" "${SB2020_WIN64}")
+set(CMAKE_FIND_ROOT_PATH_MODE_PROGRAM NEVER)
+set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE ONLY)
+set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE ONLY)

@@ -1,0 +1,20 @@
+2020 Super Baseball (Neo Geo CD), recompiled for Linux
+======================================================
+
+You need your own disc image of 2020 Super Baseball for the Neo Geo CD (Japan): a .chd, or a
+.cue with its .bin files beside it. Nothing of the game comes with this program: the first
+time, it builds the game from your image on your PC (about a minute), keeps the image with
+it (the music is played from it), and then plays. After that it just plays.
+
+With RecompLauncher: add the game and give it your disc image; the launcher does the rest.
+
+Without it, from a terminal in this folder (or with the AppImage):
+    ./AppRun "/path/to/2020 Super Baseball.chd"     the first time
+    ./AppRun                                       after that
+    ./AppRun --help                                everything else
+
+Your settings, saves, screenshots and logs are in ~/.config/super-baseball-2020-recomp/ and
+~/.local/share/super-baseball-2020-recomp/ (the build is in its build/ folder);
+--data=DIR keeps them all in DIR instead. Esc opens the game's menu.
+
+NOTICES.txt has the licences of the open-source parts this program carries.
