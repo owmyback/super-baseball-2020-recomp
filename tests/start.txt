@@ -1,0 +1,2 @@
+# Input script (frame-range button[+button]): reach the title, press Start.
+900 start

@@ -1,0 +1,24 @@
+diff --git a/m68k_in.c b/m68k_in.c
+index e8dd8d9..19a99f2 100644
+--- a/m68k_in.c
++++ b/m68k_in.c
+@@ -7390,7 +7390,8 @@ M68KMAKE_OP(muls, 16, ., d)
+ 	uint x = MAKE_INT_16(DY);
+ 	if(CPU_TYPE_IS_010_LESS(CPU_TYPE)) {
+ 		uint c = 0;
+-		for (uint y = x, f = 0; y; y>>=1) {
++		/* 68000: 2 per 01/10 pair in the 17-bit source <ea>:0, so all 16 bits */
++		for (uint y = x & 0xffff, f = 0, i = 0; i < 16; i++, y>>=1) {
+ 			if ((y&1) != f) {
+ 				c += 2;
+ 				f = 1 - f;
+@@ -7416,7 +7417,8 @@ M68KMAKE_OP(muls, 16, ., .)
+ 	uint x = MAKE_INT_16(M68KMAKE_GET_OPER_AY_16);
+ 	if(CPU_TYPE_IS_010_LESS(CPU_TYPE)) {
+ 		uint c = 0;
+-		for (uint y = x, f = 0; y; y>>=1) {
++		/* 68000: 2 per 01/10 pair in the 17-bit source <ea>:0, so all 16 bits */
++		for (uint y = x & 0xffff, f = 0, i = 0; i < 16; i++, y>>=1) {
+ 			if ((y&1) != f) {
+ 				c += 2;
+ 				f = 1 - f;

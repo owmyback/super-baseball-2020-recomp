@@ -1,0 +1,17 @@
+# Input script: title -> 1P league -> through team select into a game, pressing A every 5 s.
+900 start
+1100 a
+1400 a
+1700 a
+2000 a
+2300 a
+2600 a
+2900 a
+3200 a
+3500 a
+3800 a
+4100 a
+4400 a
+4700 a
+5000 a
+5300 a

@@ -1,0 +1,1443 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 06ebae4..d188c77 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -84,6 +84,7 @@ add_library(neogeorecomp STATIC
+     src/audio.c
+     src/ym2610.cpp
+     src/platform.c
++    src/cdbios.c
+     src/romload.c)
+ target_include_directories(neogeorecomp
+     PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
+diff --git a/include/neogeorecomp/bus.h b/include/neogeorecomp/bus.h
+index 5b7cb2d..91ceb69 100644
+--- a/include/neogeorecomp/bus.h
++++ b/include/neogeorecomp/bus.h
+@@ -77,16 +77,18 @@ uint16_t bus_peek16(uint32_t a);             /* plain-memory read, no side effec
+ 
+ /* ---- board setup (called by the loader) ---- */
+ typedef struct {
+-    uint8_t *prom;          /* P ROM, 68k byte order; fixed bank first */
++    uint8_t *prom;          /* P ROM, 68k byte order; fixed bank first. Neo Geo CD: 2 MB program RAM */
+     size_t   prom_size;
+-    uint8_t *bios;          /* 128 KB system ROM, 68k byte order */
++    uint8_t *bios;          /* 128 KB system ROM, 68k byte order. Neo Geo CD: 512 KB stand-in image */
+     int      mvs;           /* 1 = MVS (backup RAM, coin slots), 0 = AES */
++    int      cd;            /* 1 = Neo Geo CD: program RAM at $000000, memory card at $800000 */
+ } ng_board_t;
+ 
+ void bus_init(const ng_board_t *board);
+ void bus_reset(void);
+ uint8_t *bus_wram(void);            /* 64 KB work RAM */
+ uint8_t *bus_backup_ram(void);      /* 64 KB MVS backup RAM */
++uint8_t *bus_memcard(void);         /* Neo Geo CD: the 8 KB internal memory card */
+ void bus_select_bios_vectors(int bios);
+ void bus_set_backup_lock(int locked);
+ 
+diff --git a/include/neogeorecomp/cpu.h b/include/neogeorecomp/cpu.h
+index feeaf77..bdae6b1 100644
+--- a/include/neogeorecomp/cpu.h
++++ b/include/neogeorecomp/cpu.h
+@@ -186,10 +186,22 @@ NG_ALU(32, uint32_t, int32_t)
+ #undef NG_ALU
+ 
+ /* ---- multiply / divide (word forms, the only ones on a 68000) ---- */
++static inline int ng_bits16(uint32_t v) {
++    v &= 0xFFFF;
++    v = v - ((v >> 1) & 0x5555);
++    v = (v & 0x3333) + ((v >> 2) & 0x3333);
++    v = (v + (v >> 4)) & 0x0F0F;
++    return (int)((v + (v >> 8)) & 0x1F);
++}
++/* A 68000 multiply takes 38 cycles (charged with the instruction) plus 2
++ * per 1 bit of the source (MULU), or per 01/10 pair in the source with a 0
++ * appended (MULS). */
+ static inline uint32_t ng_mulu(uint16_t s, uint16_t d) {
++    ng_cycles += 2 * ng_bits16(s);
+     return ng_logic32((uint32_t)s * d);
+ }
+ static inline uint32_t ng_muls(uint16_t s, uint16_t d) {
++    ng_cycles += 2 * ng_bits16((uint32_t)s ^ ((uint32_t)s << 1));
+     return ng_logic32((uint32_t)((int32_t)(int16_t)s * (int32_t)(int16_t)d));
+ }
+ /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
+diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
+index 1ec5485..89c4ebe 100644
+--- a/include/neogeorecomp/neogeo.h
++++ b/include/neogeorecomp/neogeo.h
+@@ -65,6 +65,17 @@ enum {
+ int ng_main(int argc, char **argv, const ng_game_t *game,
+             const ng_func_entry_t *funcs, size_t nfuncs);
+ 
++/* A Neo Geo CD game: its files come from the disc (--game-path, the folder
++ * holding IPL.TXT and the files it lists) and the system ROM is high level
++ * (cdbios.c), so no system files are needed. */
++typedef struct {
++    const char *name;                 /* short name, e.g. "sb2020" */
++    const char *title;                /* window title */
++} ng_cd_game_t;
++
++int ng_main_cd(int argc, char **argv, const ng_cd_game_t *game,
++               const ng_func_entry_t *funcs, size_t nfuncs);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/include/neogeorecomp/recomp.h b/include/neogeorecomp/recomp.h
+index bb32570..d6cec1a 100644
+--- a/include/neogeorecomp/recomp.h
++++ b/include/neogeorecomp/recomp.h
+@@ -16,6 +16,7 @@ extern "C" {
+ #endif
+ 
+ int ng_recomp_main(int argc, char **argv, const ng_game_t *game);
++int ng_recomp_main_cd(int argc, char **argv, const ng_cd_game_t *game);
+ 
+ #ifdef __cplusplus
+ }
+diff --git a/src/audio.c b/src/audio.c
+index ad2d90d..975bf6e 100644
+--- a/src/audio.c
++++ b/src/audio.c
+@@ -18,6 +18,10 @@
+  * sync to; ym2610.cpp makes the sound. Samples are generated up to the
+  * Z80's clock before every register write, so each write lands on the
+  * right sample, and the frame loop takes them at the end of each frame.
++ *
++ * On the Neo Geo CD (audio_init_cd) the Z80 sees 64 KB of RAM holding the
++ * driver loaded from the disc, with no ROM and no banking, and the YM2610's
++ * ADPCM-A and ADPCM-B both read the 1 MB PCM RAM.
+  */
+ #include "ng_internal.h"
+ #include <neogeorecomp/cpu.h>
+@@ -30,6 +34,8 @@ static const uint8_t *s_m1, *s_sm1;
+ static size_t s_m1_size;
+ static int s_use_bios_rom = 1;
+ static uint8_t s_ram[0x800];
++static int s_cd;
++static uint8_t s_zram[0x10000];     /* Neo Geo CD: the whole Z80 address space is RAM */
+ static uint32_t s_bank[4];          /* byte offsets for $F000, $E000, $C000, $8000 */
+ static uint8_t s_cmd, s_reply;
+ static int s_nmi_enabled, s_nmi_pending, s_nmi_line;
+@@ -122,6 +128,7 @@ static size_t rom_size(void) { return s_use_bios_rom ? 0x20000 : s_m1_size; }
+ 
+ static uint8_t z_read(void *u, uint16_t a) {
+     (void)u;
++    if (s_cd) return s_zram[a];
+     const uint8_t *r = rom();
+     size_t size = rom_size();
+     if (a < 0x8000) return r[a % size];
+@@ -136,6 +143,7 @@ static uint8_t z_read(void *u, uint16_t a) {
+ 
+ static void z_write(void *u, uint16_t a, uint8_t v) {
+     (void)u;
++    if (s_cd) { s_zram[a] = v; return; }
+     if (a >= 0xF800) s_ram[a & 0x7FF] = v;
+ }
+ 
+@@ -216,6 +224,18 @@ int audio_init(const uint8_t *m1, size_t m1_size, const uint8_t *sm1,
+     return 0;
+ }
+ 
++int audio_init_cd(const uint8_t *z80_ram, size_t size, const uint8_t *pcm, size_t pcm_size) {
++    s_cd = 1;
++    memset(s_zram, 0, sizeof(s_zram));
++    memcpy(s_zram, z80_ram, size < sizeof(s_zram) ? size : sizeof(s_zram));
++    ym2610_init(&pcm, &pcm_size, 1);
++    s_cmd = 0; s_reply = 0;
++    audio_reset();
++    return 0;
++}
++
++uint8_t *audio_z80_ram(void) { return s_cd ? s_zram : NULL; }
++
+ void audio_sync(void) {
+     int64_t target = ng_cycles / 3;
+     while (s_z80_clock < target) {
+@@ -240,7 +260,7 @@ uint8_t audio_reply(void) {
+ }
+ 
+ void audio_select_bios_rom(int bios) {
+-    if (bios == s_use_bios_rom) return;
++    if (s_cd || bios == s_use_bios_rom) return;
+     audio_sync();
+     s_use_bios_rom = bios;
+     /* Swapping the Z80's ROM restarts it, so the newly selected driver
+diff --git a/src/bus.c b/src/bus.c
+index be9267b..bd63c7e 100644
+--- a/src/bus.c
++++ b/src/bus.c
+@@ -10,6 +10,12 @@
+  *   $C00000-$CFFFFF  128 KB system ROM, mirrored
+  *   $D00000-$DFFFFF  64 KB MVS backup RAM, write-protected until unlocked
+  *
++ * The Neo Geo CD (board.cd) differs:
++ *   $000000-$1FFFFF  2 MB program RAM: the program, its vectors and work RAM
++ *                    ($100000-$10FFFF) all live in it; no P ROM, no banking
++ *   $800000-$803FFF  8 KB internal memory card on the odd bytes; even bytes read $FF
++ *   $C00000-$C7FFFF  512 KB system ROM (here a stand-in: the BIOS is native code)
++ *
+  * The page table only resolves plain memory; see bus.h.
+  */
+ #include <neogeorecomp/bus.h>
+@@ -23,6 +29,7 @@ uint8_t *ng_wmap[256];
+ static ng_board_t s_board;
+ static uint8_t s_wram[0x10000];
+ static uint8_t s_backup[0x10000];
++static uint8_t s_memcard[0x2000];
+ static uint8_t s_vec_page[0x10000];   /* page 0 with the BIOS vectors swapped in */
+ static int s_bios_vectors = 1;
+ static int s_backup_locked = 1;
+@@ -35,7 +42,8 @@ static int s_logging;
+ static uint8_t **R(void) { return s_logging ? s_real_r : ng_rmap; }
+ static uint8_t **W(void) { return s_logging ? s_real_w : ng_wmap; }
+ 
+-uint8_t *bus_wram(void) { return s_wram; }
++uint8_t *bus_wram(void) { return s_board.cd ? s_board.prom + 0x100000 : s_wram; }
++uint8_t *bus_memcard(void) { return s_memcard; }
+ uint8_t *bus_backup_ram(void) { return s_backup; }
+ 
+ static uint8_t *prom_page(uint32_t page) {
+@@ -57,6 +65,7 @@ static void map_bank(void) {
+ 
+ void bus_select_bios_vectors(int bios) {
+     s_bios_vectors = bios;
++    if (s_board.cd) return;          /* the vectors are in program RAM */
+     R()[0] = bios ? s_vec_page : prom_page(0);
+ }
+ 
+@@ -70,6 +79,11 @@ void bus_init(const ng_board_t *board) {
+     s_board = *board;
+     memset(ng_rmap, 0, sizeof(ng_rmap));
+     memset(ng_wmap, 0, sizeof(ng_wmap));
++    if (s_board.cd) {
++        for (uint32_t p = 0x00; p < 0x20; p++) ng_rmap[p] = ng_wmap[p] = s_board.prom + (p << 16);
++        for (uint32_t p = 0xC0; p < 0xC8; p++) ng_rmap[p] = s_board.bios + ((p - 0xC0) << 16);
++        return;
++    }
+     for (uint32_t p = 0x00; p < 0x10; p++) ng_rmap[p] = prom_page(p);
+     for (uint32_t p = 0x10; p < 0x20; p++) ng_rmap[p] = ng_wmap[p] = s_wram;
+     for (uint32_t p = 0xC0; p < 0xD0; p++) ng_rmap[p] = s_board.bios + ((p & 1) << 16);
+@@ -81,6 +95,7 @@ void bus_init(const ng_board_t *board) {
+ }
+ 
+ void bus_reset(void) {
++    if (s_board.cd) return;
+     s_bank = 0;
+     map_bank();
+     bus_select_bios_vectors(1);
+@@ -91,10 +106,13 @@ void bus_reset(void) {
+ 
+ static int is_lspc(uint32_t a) { return (a & 0xFE0000) == 0x3C0000; }
+ static int is_pal(uint32_t a) { return a >= 0x400000 && a < 0x800000; }
++static int is_card(uint32_t a) { return s_board.cd && a >= 0x800000 && a < 0x804000; }
++static uint8_t *card_byte(uint32_t a) { return &s_memcard[(a & 0x3FFF) >> 1]; }
+ 
+ static uint16_t dev_r16(uint32_t a) {
+     if (is_lspc(a)) return lspc_read(a);
+     if (is_pal(a)) return pal_read(a);
++    if (is_card(a)) return (uint16_t)(0xFF00 | *card_byte(a));
+     if (a >= 0x300000 && a < 0x400000)
+         return (uint16_t)((io_read8(a) << 8) | io_read8(a | 1));
+     return 0xFFFF;   /* open bus: memory card slot, unmapped space */
+@@ -105,6 +123,7 @@ static uint8_t dev_r8(uint32_t a) {
+         uint16_t w = dev_r16(a & ~1u);
+         return (a & 1) ? (uint8_t)w : (uint8_t)(w >> 8);
+     }
++    if (is_card(a)) return (a & 1) ? *card_byte(a) : 0xFF;
+     if (a >= 0x300000 && a < 0x400000) return io_read8(a);
+     return 0xFF;
+ }
+@@ -119,6 +138,7 @@ static void bank_write(uint32_t a, uint16_t v) {
+ static void dev_w16(uint32_t a, uint16_t v) {
+     if (is_lspc(a)) { lspc_write(a, v); return; }
+     if (is_pal(a)) { pal_write(a, v); return; }
++    if (is_card(a)) { *card_byte(a) = (uint8_t)v; return; }
+     if (a >= 0x300000 && a < 0x400000) {
+         io_write8(a, (uint8_t)(v >> 8));
+         io_write8(a | 1, (uint8_t)v);
+@@ -140,6 +160,7 @@ static void dev_w8(uint32_t a, uint8_t v) {
+         pal_write(a & ~1u, w);
+         return;
+     }
++    if (is_card(a)) { if (a & 1) *card_byte(a) = v; return; }
+     if (a >= 0x300000 && a < 0x400000) { io_write8(a, v); return; }
+     if (a >= 0x200000 && a < 0x300000) bank_write(a, v);
+ }
+diff --git a/src/cdbios.c b/src/cdbios.c
+new file mode 100644
+index 0000000..2137609
+--- /dev/null
++++ b/src/cdbios.c
+@@ -0,0 +1,391 @@
++/*
++ * cdbios.c — a high-level Neo Geo CD system ROM.
++ *
++ * The Neo Geo CD's system ROM loads the disc, shows its logo, then runs the
++ * game through the same entry points a cartridge BIOS uses. Here the files
++ * are already in RAM (ng_cd_load) and the BIOS entry points the game calls
++ * are native C at their system ROM addresses (exec_add_hle). Each runs to
++ * completion and leaves the 68000 where the real routine would: after an
++ * RTS, an RTE, or at the game's USER entry.
++ *
++ * What the game sees of the BIOS, from the NeoGeo Development Wiki:
++ *   - BIOS RAM at $10FD80-$10FEFF (system mode, country, soft DIPs, the
++ *     joypad state SYSTEM_IO computes, USER request/mode, start flags,
++ *     memory card parameters, frame counter);
++ *   - USER ($122) called with BIOS_USER_REQUEST 0 (init), 1 (custom
++ *     eyecatcher, if header $114 = 1) then 2 (demo/title); the game hands
++ *     back by jumping (or JSR-ing) to SYSTEM_RETURN, after which the next
++ *     request follows. Request 3 (title) is MVS-only;
++ *   - PLAYER_START ($128), called from SYSTEM_IO when Start is pressed by a
++ *     player who is not in the game. Home systems have no credits.
++ *   - a stand-in ROM image at $C00000 whose jump table points at itself, for
++ *     code that reads the system ROM (bit 7 of $C00400 = 0: a home system).
++ *
++ * CD audio (the Z80's $FEF8 command pairs) comes with phase 2 of the game
++ * port; until then SYSTEM_IO ignores them.
++ */
++#include "ng_internal.h"
++#include <neogeorecomp/bus.h>
++#include <neogeorecomp/cpu.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++/* ---- system ROM entry points (jump table) ---- */
++enum {
++    E_RESET           = 0xC00402,
++    E_SYSTEM_INT1     = 0xC00438,
++    E_SYSTEM_INT2     = 0xC0043E,
++    E_SYSTEM_RETURN   = 0xC00444,
++    E_SYSTEM_IO       = 0xC0044A,
++    E_CREDIT_CHECK    = 0xC00450,
++    E_CREDIT_DOWN     = 0xC00456,
++    E_CARD            = 0xC00468,
++    E_CARD_ERROR      = 0xC0046E,
++    E_FIX_CLEAR       = 0xC004C2,
++    E_HBLANK          = 0xC004DA,
++    E_VIDEOEN         = 0xC00570,
++    E_TABLE_END       = 0xC005A0,
++    /* continuation points of our own, past anything the real ROM uses */
++    K_AFTER_PLAYER_START = 0xC7F000,
++    K_AFTER_USER         = 0xC7F002,
++};
++
++/* ---- BIOS RAM ---- */
++enum {
++    BIOS_SYSTEM_MODE   = 0x10FD80,
++    BIOS_MVS_FLAG      = 0x10FD82,
++    BIOS_COUNTRY_CODE  = 0x10FD83,
++    BIOS_GAME_DIP      = 0x10FD84,   /* 16 bytes */
++    BIOS_P1STATUS      = 0x10FD94,   /* STATUS, PREVIOUS, CURRENT, CHANGE, REPEAT, TIMER */
++    BIOS_P2STATUS      = 0x10FD9A,
++    BIOS_STATCURNT     = 0x10FDAC,
++    BIOS_STATCHANGE    = 0x10FDAD,
++    BIOS_USER_REQUEST  = 0x10FDAE,
++    BIOS_USER_MODE     = 0x10FDAF,
++    BIOS_START_FLAG    = 0x10FDB4,
++    BIOS_CARD_COMMAND  = 0x10FDC4,
++    BIOS_CARD_ANSWER   = 0x10FDC6,
++    BIOS_CARD_START    = 0x10FDC8,
++    BIOS_CARD_SIZE     = 0x10FDCC,
++    BIOS_CARD_FCB      = 0x10FDCE,
++    BIOS_CARD_SUB      = 0x10FDD0,
++    BIOS_FRAME_COUNTER = 0x10FE88,
++    BIOS_STATCURNT_RAW = 0x10FEDC,
++    BIOS_STATCHANGE_RAW= 0x10FEDD,
++};
++
++static int s_country;                /* 0 Japan, 1 USA, 2 Europe */
++static uint8_t s_next_request;       /* what SYSTEM_RETURN starts next */
++static uint8_t s_playing;            /* players PLAYER_START accepted this game (bit per player) */
++static const char *s_card_path;
++static uint8_t s_reported[(E_TABLE_END - 0xC00400) / 2];
++
++static void rts(void) { CPU.pc = ng_pop32(); }
++
++static void rte(void) {
++    uint16_t sr = ng_pop16();
++    CPU.pc = ng_pop32();
++    ng_set_sr(sr);
++}
++
++/* ---- boot, USER and SYSTEM_RETURN ---- */
++
++static void call_user(uint8_t request) {
++    CPU.a[7] = ng_r32(0x000000);                 /* the game's initial SSP */
++    ng_set_sr(0x2700);
++    ng_w8(BIOS_USER_REQUEST, request);
++    ng_w8(BIOS_USER_MODE, request == 2 ? 1 : 0);
++    ng_w8(BIOS_SYSTEM_MODE, 0x80);               /* the game owns VBlank */
++    ng_w8(BIOS_START_FLAG, 0);
++    s_next_request = 2;
++    if (request == 0 && ng_r8(0x114) == 1) s_next_request = 1;
++    ng_push32(K_AFTER_USER);                     /* in case USER returns instead of jumping */
++    CPU.pc = 0x000122;
++    ng_cycles += 400;
++}
++
++/* The soft DIP table for the country: 16-byte name, two time settings
++ * (2 bytes each), two counts, ten choice bytes (default << 4 | count). */
++static void load_soft_dips(void) {
++    uint32_t tbl = ng_r32(0x116 + 4u * (uint32_t)s_country);
++    if (tbl < 0x200 || tbl >= 0x200000) return;
++    for (int i = 0; i < 4; i++) ng_w8(BIOS_GAME_DIP + i, ng_r8(tbl + 16 + i));
++    ng_w8(BIOS_GAME_DIP + 4, ng_r8(tbl + 20));
++    ng_w8(BIOS_GAME_DIP + 5, ng_r8(tbl + 21));
++    for (int i = 0; i < 10; i++) ng_w8(BIOS_GAME_DIP + 6 + i, ng_r8(tbl + 22 + i) >> 4);
++}
++
++static void hle_reset(void) {
++    for (uint32_t a = 0x10FD80; a < 0x10FF00; a++) ng_w8(a, 0);
++    ng_w8(BIOS_MVS_FLAG, 0);
++    ng_w8(BIOS_COUNTRY_CODE, (uint8_t)s_country);
++    ng_w8(BIOS_P1STATUS, 1);                     /* a normal joypad in each port */
++    ng_w8(BIOS_P2STATUS, 1);
++    load_soft_dips();
++    s_playing = 0;
++    call_user(0);
++}
++
++static void hle_system_return(void) {
++    if (s_next_request == 2) s_playing = 0;      /* back to the demo: nobody is playing */
++    call_user(s_next_request);
++}
++
++/* ---- inputs: SYSTEM_IO and SYSTEM_INT1 ---- */
++
++static void update_pad(uint32_t base, uint8_t now) {
++    uint8_t prev = ng_r8(base + 2);
++    uint8_t change = (uint8_t)(now & ~prev);
++    uint8_t timer = ng_r8(base + 5), repeat = 0;
++    if (!now) timer = 0;
++    else if (change) { repeat = change; timer = 16; }      /* first repeat after 16 frames */
++    else if (timer && --timer == 0) { repeat = now; timer = 8; }   /* then every 8 */
++    ng_w8(base + 1, prev);
++    ng_w8(base + 2, now);
++    ng_w8(base + 3, change);
++    ng_w8(base + 4, repeat);
++    ng_w8(base + 5, timer);
++}
++
++/* Reads the ports and updates the joypad and start/select variables.
++ * Returns the players whose Start went down this frame. */
++static uint8_t read_inputs(void) {
++    update_pad(BIOS_P1STATUS, (uint8_t)~ng_r8(0x300000));
++    update_pad(BIOS_P2STATUS, (uint8_t)~ng_r8(0x340000));
++    uint8_t sb = (uint8_t)~ng_r8(0x380000);     /* bit 0 start 1, 1 select 1, 2 start 2, 3 select 2 */
++    uint8_t now = sb & 0x0F, prev = ng_r8(BIOS_STATCURNT);
++    uint8_t change = (uint8_t)(now & ~prev);
++    ng_w8(BIOS_STATCURNT, now);
++    ng_w8(BIOS_STATCHANGE, change);
++    ng_w8(BIOS_STATCURNT_RAW, now);
++    ng_w8(BIOS_STATCHANGE_RAW, change);
++    ng_w32(BIOS_FRAME_COUNTER, ng_r32(BIOS_FRAME_COUNTER) + 1);
++    return (uint8_t)((change & 1) | ((change >> 1) & 2));
++}
++
++static void hle_system_io(void) {
++    uint8_t starts = read_inputs();
++    ng_cycles += 300;
++    uint8_t mode = ng_r8(BIOS_USER_MODE);
++    if (mode != 2) s_playing = 0;
++    starts &= (uint8_t)~s_playing;
++    if (starts && mode >= 1) {
++        /* PLAYER_START returns to K_AFTER_PLAYER_START, which then returns
++         * from SYSTEM_IO to its caller. */
++        ng_w8(BIOS_START_FLAG, starts);
++        ng_push32(K_AFTER_PLAYER_START);
++        CPU.pc = 0x000128;
++        return;
++    }
++    rts();
++}
++
++static void hle_after_player_start(void) {
++    s_playing |= (uint8_t)(ng_r8(BIOS_START_FLAG) & 3);
++    rts();
++}
++
++/* The game's VBlank handler jumps here while BIOS_SYSTEM_MODE bit 7 is clear. */
++static void hle_system_int1(void) {
++    read_inputs();
++    ng_w8(0x300001, 0);                         /* watchdog */
++    ng_w16(0x3C000C, 4);                        /* acknowledge VBlank */
++    ng_cycles += 300;
++    rte();
++}
++
++/* ---- credits: a home system always has them ---- */
++
++static void hle_credit_check(void) { ng_cycles += 50; rts(); }
++static void hle_credit_down(void) { ng_cycles += 50; rts(); }
++
++/* ---- memory card ----
++ * The BIOS card interface stores 16 "sub" blocks per game (FCB = its NGH).
++ * The real card is a FAT of 64-byte blocks; nothing outside this file reads
++ * it, so the layout here is our own: a 32-entry directory, then data.
++ *   entry: 'S', fcb hi, fcb lo, sub, first block, block count, 0, 0 */
++enum { CARD_BYTES = 0x2000, CARD_BLOCK = 64, DIR_ENTRIES = 32, DIR_BLOCKS = 4 };
++enum { ANS_OK = 0x00, ANS_MISSING = 0x82, ANS_FULL = 0x84 };
++
++static void card_save_file(void) {
++    if (!s_card_path) return;
++    FILE *f = fopen(s_card_path, "wb");
++    if (!f) { fprintf(stderr, "[cdbios] cannot write the memory card %s\n", s_card_path); return; }
++    fwrite(bus_memcard(), 1, CARD_BYTES, f);
++    fclose(f);
++}
++
++static uint8_t *card_find(uint16_t fcb, uint8_t sub) {
++    uint8_t *c = bus_memcard();
++    for (int i = 0; i < DIR_ENTRIES; i++) {
++        uint8_t *e = c + i * 8;
++        if (e[0] == 'S' && ((e[1] << 8) | e[2]) == fcb && e[3] == sub) return e;
++    }
++    return NULL;
++}
++
++static int card_alloc(int nblocks) {
++    uint8_t used[CARD_BYTES / CARD_BLOCK] = {0};
++    uint8_t *c = bus_memcard();
++    for (int i = 0; i < DIR_ENTRIES; i++)
++        if (c[i * 8] == 'S')
++            for (int b = 0; b < c[i * 8 + 5]; b++) used[c[i * 8 + 4] + b] = 1;
++    for (int start = DIR_BLOCKS; start + nblocks <= CARD_BYTES / CARD_BLOCK; start++) {
++        int ok = 1;
++        for (int b = 0; b < nblocks && ok; b++) ok = !used[start + b];
++        if (ok) return start;
++    }
++    return -1;
++}
++
++static void hle_card(void) {
++    uint8_t *c = bus_memcard();
++    uint8_t cmd = ng_r8(BIOS_CARD_COMMAND), ans = ANS_OK;
++    uint16_t fcb = ng_r16(BIOS_CARD_FCB);
++    uint8_t sub = (uint8_t)(ng_r16(BIOS_CARD_SUB) & 0x0F);
++    uint32_t start = ng_r32(BIOS_CARD_START);
++    uint16_t size = ng_r16(BIOS_CARD_SIZE);
++    switch (cmd) {
++    case 0:                                       /* format */
++        memset(c, 0, CARD_BYTES);
++        card_save_file();
++        break;
++    case 1: {                                     /* search: a mask of the game's subs */
++        uint16_t mask = 0;
++        for (int s = 0; s < 16; s++) if (card_find(fcb, (uint8_t)s)) mask |= (uint16_t)(1 << s);
++        ng_w16(BIOS_CARD_SUB, mask);
++        ans = mask ? ANS_OK : ANS_MISSING;
++        break;
++    }
++    case 2: {                                     /* load */
++        uint8_t *e = card_find(fcb, sub);
++        if (!e) { ans = ANS_MISSING; break; }
++        uint32_t n = (uint32_t)e[5] * CARD_BLOCK;
++        if (size < n) n = size;
++        for (uint32_t i = 0; i < n; i++) ng_w8(start + i, c[e[4] * CARD_BLOCK + i]);
++        break;
++    }
++    case 3: {                                     /* save, replacing */
++        uint8_t *e = card_find(fcb, sub);
++        if (e) e[0] = 0;
++        int nblocks = (size + CARD_BLOCK - 1) / CARD_BLOCK;
++        if (!nblocks) nblocks = 1;
++        int at = card_alloc(nblocks), slot = -1;
++        for (int i = 0; i < DIR_ENTRIES && slot < 0; i++) if (c[i * 8] != 'S') slot = i;
++        if (at < 0 || slot < 0) { if (e) e[0] = 'S'; ans = ANS_FULL; break; }
++        uint8_t *ne = c + slot * 8;
++        ne[0] = 'S'; ne[1] = (uint8_t)(fcb >> 8); ne[2] = (uint8_t)fcb; ne[3] = sub;
++        ne[4] = (uint8_t)at; ne[5] = (uint8_t)nblocks; ne[6] = ne[7] = 0;
++        for (uint32_t i = 0; i < (uint32_t)nblocks * CARD_BLOCK; i++)
++            c[at * CARD_BLOCK + i] = i < size ? ng_r8(start + i) : 0;
++        card_save_file();
++        break;
++    }
++    case 4: {                                     /* delete */
++        uint8_t *e = card_find(fcb, sub);
++        if (!e) { ans = ANS_MISSING; break; }
++        e[0] = 0;
++        card_save_file();
++        break;
++    }
++    default:                                      /* title and user name: nothing stored */
++        break;
++    }
++    ng_w8(BIOS_CARD_ANSWER, ans);
++    ng_cycles += 2000;
++    rts();
++}
++
++static void hle_card_error(void) { ng_cycles += 50; rts(); }
++
++/* ---- video ---- */
++
++/* Tile $FF, palette 0 everywhere; the leftmost and rightmost columns get
++ * tile $20. Uses D0, D1 and A0 like the real one, which doesn't preserve them. */
++static void hle_fix_clear(void) {
++    for (int col = 0; col < 40; col++)
++        for (int row = 0; row < 32; row++)
++            lspc_vram[0x7000 + (col << 5) + row] = (col == 0 || col == 39) ? 0x0020 : 0x00FF;
++    CPU.d[0] = 0; CPU.d[1] = 0; CPU.a[0] = 0x3C0000;
++    ng_cycles += 4000;
++    rts();
++}
++
++/* D0 bit 0: fix layer, bit 1: sprites, bit 2: video output. */
++static void hle_videoen(void) {
++    uint8_t v = (uint8_t)CPU.d[0];
++    video_set_layers((v >> 2) & 1, (v >> 1) & 1, v & 1);
++    ng_cycles += 50;
++    rts();
++}
++
++static void hle_hblank(void) { rts(); }
++
++/* ---- everything else ---- */
++
++static void hle_unimplemented(void) {
++    uint32_t a = CPU.pc;
++    size_t i = (a - 0xC00400) / 2;
++    if (i < sizeof(s_reported) && !s_reported[i]) {
++        s_reported[i] = 1;
++        fprintf(stderr, "[cdbios] system ROM entry $%06X is not implemented; returning\n", a);
++    }
++    rts();
++}
++
++static void hle_exception(void) {
++    fprintf(stderr, "fatal: exception into the system ROM at $%06X (PC on the stack $%06X)\n",
++            CPU.pc, ng_r32(CPU.a[7] + 2));
++    abort();
++}
++
++static void hle_after_user(void) { hle_system_return(); }
++
++/* ---- setup ---- */
++
++void cdbios_build_rom(uint8_t *rom, size_t size) {
++    memset(rom, 0xFF, size);
++    rom[0x400] = 0x00;                            /* bit 7 clear: a home system */
++    rom[0x401] = 0x00;
++    for (uint32_t a = E_RESET; a < E_TABLE_END; a += 6) {
++        uint32_t off = a - 0xC00000;
++        rom[off] = 0x4E; rom[off + 1] = 0xF9;     /* jmp a.l: a jump table pointing at itself */
++        rom[off + 2] = (uint8_t)(a >> 24); rom[off + 3] = (uint8_t)(a >> 16);
++        rom[off + 4] = (uint8_t)(a >> 8); rom[off + 5] = (uint8_t)a;
++    }
++}
++
++int cdbios_install(int country, const char *card_path) {
++    s_country = country;
++    s_card_path = card_path;
++    if (card_path) {
++        FILE *f = fopen(card_path, "rb");
++        if (f) {
++            if (fread(bus_memcard(), 1, CARD_BYTES, f) != CARD_BYTES)
++                fprintf(stderr, "[cdbios] %s is shorter than 8 KB; the rest is blank\n", card_path);
++            fclose(f);
++        }
++    }
++    for (uint32_t a = E_RESET; a < E_TABLE_END; a += 6) exec_add_hle(a, hle_unimplemented);
++    /* Exception vectors that point into the system ROM: an exception there
++     * means the port is broken, so stop with a message. */
++    for (uint32_t v = 2; v < 64; v++) {
++        uint32_t t = ng_r32(v * 4);
++        if (v != 1 && t >= 0xC00400 && t < 0xC00438) exec_add_hle(t, hle_exception);
++    }
++    exec_add_hle(E_RESET, hle_reset);
++    exec_add_hle(E_SYSTEM_INT1, hle_system_int1);
++    exec_add_hle(E_SYSTEM_RETURN, hle_system_return);
++    exec_add_hle(E_SYSTEM_IO, hle_system_io);
++    exec_add_hle(E_CREDIT_CHECK, hle_credit_check);
++    exec_add_hle(E_CREDIT_DOWN, hle_credit_down);
++    exec_add_hle(E_CARD, hle_card);
++    exec_add_hle(E_CARD_ERROR, hle_card_error);
++    exec_add_hle(E_FIX_CLEAR, hle_fix_clear);
++    exec_add_hle(E_HBLANK, hle_hblank);
++    exec_add_hle(E_VIDEOEN, hle_videoen);
++    exec_add_hle(K_AFTER_PLAYER_START, hle_after_player_start);
++    exec_add_hle(K_AFTER_USER, hle_after_user);
++    return 0;
++}
+diff --git a/src/exec.c b/src/exec.c
+index 1599c91..4cdffdc 100644
+--- a/src/exec.c
++++ b/src/exec.c
+@@ -15,6 +15,10 @@
+  *
+  * Musashi handles interrupts itself while it runs (it checks them when
+  * the SR changes), so interpreted code sees them at the exact instruction.
++ *
++ * High-level system ROM entries (exec_add_hle; the Neo Geo CD's BIOS) are
++ * native C at system ROM addresses. They take precedence over everything,
++ * in --interp runs too, and are never --verify'd: they are not 68000 code.
+  */
+ #include "ng_internal.h"
+ #include <neogeorecomp/bus.h>
+@@ -32,6 +36,19 @@ uint64_t exec_native_blocks, exec_interp_instrs;
+ static ng_func_t *s_tab_fixed;     /* $000000-$0FFFFF */
+ static ng_func_t *s_tab_bank;      /* $200000-$2FFFFF */
+ static ng_func_t *s_tab_bios;      /* $C00000-$C1FFFF */
++static ng_func_t *s_tab_hle;       /* $C00000-$C7FFFF, native system ROM entries */
++uint64_t exec_hle_calls;
++static int s_hle_any;              /* any native system ROM entry installed */
++#define HLE_COUNTED 64
++static struct { uint32_t pc; uint64_t n; } s_hle_count[HLE_COUNTED];
++
++static void hle_call(ng_func_t fn) {
++    uint32_t pc = CPU.pc;
++    exec_hle_calls++;
++    for (int i = 0; i < HLE_COUNTED; i++)
++        if (s_hle_count[i].pc == pc || !s_hle_count[i].n) { s_hle_count[i].pc = pc; s_hle_count[i].n++; break; }
++    fn();
++}
+ static int s_interp_only;
+ static int s_in_musashi;
+ 
+@@ -75,10 +92,22 @@ static inline ng_func_t lookup(uint32_t a) {
+     return s ? *s : NULL;
+ }
+ 
++static inline ng_func_t hle_lookup(uint32_t a) {
++    a &= 0xFFFFFE;
++    return (a >= 0xC00000 && a < 0xC80000) ? s_tab_hle[(a - 0xC00000) >> 1] : NULL;
++}
++
++void exec_add_hle(uint32_t addr, ng_func_t fn) {
++    if (!s_tab_hle) s_tab_hle = (ng_func_t *)calloc(0x40000, sizeof(ng_func_t));
++    addr &= 0xFFFFFE;
++    if (addr >= 0xC00000 && addr < 0xC80000) { s_tab_hle[(addr - 0xC00000) >> 1] = fn; s_hle_any = 1; }
++}
++
+ void exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only) {
+     s_tab_fixed = (ng_func_t *)calloc(0x80000, sizeof(ng_func_t));
+     s_tab_bank = (ng_func_t *)calloc(0x80000, sizeof(ng_func_t));
+     s_tab_bios = (ng_func_t *)calloc(0x10000, sizeof(ng_func_t));
++    if (!s_tab_hle) s_tab_hle = (ng_func_t *)calloc(0x40000, sizeof(ng_func_t));
+     s_miss_seen = (uint8_t *)calloc(0x110000 / 8, 1);   /* one bit per word of the three regions */
+     s_interp_only = interp_only;
+     for (size_t i = 0; i < nfuncs; i++) {
+@@ -188,12 +217,20 @@ static void profile_print(void) {
+ 
+ static void interpret(void) {
+     to_musashi();
+-    if (s_interp_only) {
++    if (s_interp_only && !s_hle_any) {
+         while (ng_cycles < ng_next_event && !mus_stopped()) {
+             int64_t budget = ng_next_event - ng_cycles;
+             if (budget > 100000) budget = 100000;
+             ng_cycles += m68k_execute((int)budget);
+         }
++    } else if (s_interp_only) {
++        /* One instruction at a time, so control stops at native system ROM
++         * entries instead of running the stand-in ROM's bytes. */
++        while (ng_cycles < ng_next_event && !mus_stopped()) {
++            ng_cycles += m68k_execute(1);
++            exec_interp_instrs++;
++            if (hle_lookup(m68k_get_reg(NULL, M68K_REG_PC))) break;
++        }
+     } else {
+         /* Step until control reaches code that has a native entry. */
+         note_miss(CPU.pc);
+@@ -203,7 +240,7 @@ static void interpret(void) {
+             ng_cycles += m68k_execute(1);
+             exec_interp_instrs++;
+             uint32_t pc = m68k_get_reg(NULL, M68K_REG_PC);
+-            if (lookup(pc)) break;
++            if (lookup(pc) || hle_lookup(pc)) break;
+             /* A landing more than one instruction away is a jump, call,
+              * return or exception: remember it as a routine entry. */
+             if (pc < prev || pc > prev + 10) note_miss(pc);
+@@ -263,9 +300,37 @@ static void report(uint32_t start, uint64_t n, const ng_cpu_t *nat, const ng_cpu
+     }
+ }
+ 
++/* Cycles: what native code charged against what Musashi charges for the
++ * same instructions. Not a mismatch (the recompiler's counts are its own
++ * model), but where they differ the game's timing does too. */
++static int64_t s_vcyc_native, s_vcyc_interp;
++#define VCYC_SLOTS 4096
++static struct { uint32_t pc; int64_t diff; uint64_t n; } s_vcyc[VCYC_SLOTS];
++
++static void vcyc_add(uint32_t pc, int64_t diff) {
++    uint32_t h = (pc * 2654435761u) % VCYC_SLOTS;
++    for (int i = 0; i < VCYC_SLOTS; i++, h = (h + 1) % VCYC_SLOTS)
++        if (!s_vcyc[h].n || s_vcyc[h].pc == pc) { s_vcyc[h].pc = pc; s_vcyc[h].diff += diff; s_vcyc[h].n++; return; }
++}
++
++static void vcyc_print(void) {
++    for (int k = 0; k < 12; k++) {
++        int best = -1;
++        for (int i = 0; i < VCYC_SLOTS; i++)
++            if (s_vcyc[i].diff && (best < 0 || llabs(s_vcyc[i].diff) > llabs(s_vcyc[best].diff))) best = i;
++        if (best < 0) break;
++        char buf[128];
++        m68k_disassemble(buf, s_vcyc[best].pc, M68K_CPU_TYPE_68000);
++        fprintf(stderr, "[profile] %+10lld cycles native vs interpreter, %8llu runs of the block at $%06X  %s\n",
++                (long long)s_vcyc[best].diff, (unsigned long long)s_vcyc[best].n, s_vcyc[best].pc, buf);
++        s_vcyc[best].diff = 0;
++    }
++}
++
+ static void run_verified(ng_func_t fn) {
+     ng_cpu_t before = CPU;
+     uint64_t i0 = ng_icount;
++    int64_t c0 = ng_cycles;
+     bus_log_begin();
+     fn();
+     const ng_bus_event_t *ev;
+@@ -279,10 +344,14 @@ static void run_verified(ng_func_t fn) {
+     m68k_set_irq(0);
+     s_rp = ev; s_rp_n = nev; s_rp_i = 0; s_rp_bad = 0; s_replay = 1; s_nilog = 0;
+     size_t steps = 0;
++    int64_t mcyc = 0;
+     for (uint64_t k = 0; k < n && !mus_stopped(); k++) {
+         s_trace[steps++ % VERIFY_TRACE] = m68k_get_reg(NULL, M68K_REG_PC);
+-        m68k_execute(1);
++        mcyc += m68k_execute(1);
+     }
++    s_vcyc_native += cycles - c0;
++    s_vcyc_interp += mcyc;
++    if (cycles - c0 != mcyc) vcyc_add(before.pc, (cycles - c0) - mcyc);
+     s_replay = 0;
+     from_musashi();
+     ng_cpu_t ref = CPU;
+@@ -338,7 +407,9 @@ void exec_run(int64_t until) {
+         int level = ng_irq_level();
+         if (level > CPU.ipl || level == 7) take_irq(level);
+         if (CPU.stopped) { ng_cycles = ng_next_event; break; }
+-        ng_func_t fn = s_interp_only ? NULL : lookup(CPU.pc);
++        ng_func_t fn = hle_lookup(CPU.pc);
++        if (fn) { hle_call(fn); continue; }
++        fn = s_interp_only ? NULL : lookup(CPU.pc);
+         if (fn) { if (s_verify) run_verified(fn); else fn(); exec_native_blocks++; }
+         else interpret();
+     }
+@@ -357,9 +428,22 @@ void exec_report(void) {
+     if (s_verify)
+         fprintf(stderr, "[verify] %llu blocks checked, %llu mismatches\n",
+                 (unsigned long long)s_verify_blocks, (unsigned long long)s_verify_fails);
++    if (s_verify_blocks) {
++        fprintf(stderr, "[verify] cycles: native %lld, interpreter %lld (%+.2f%%)\n",
++                (long long)s_vcyc_native, (long long)s_vcyc_interp,
++                s_vcyc_interp ? 100.0 * (double)(s_vcyc_native - s_vcyc_interp) / (double)s_vcyc_interp : 0.0);
++        if (getenv("NG_PROFILE")) vcyc_print();
++    }
+     if (getenv("NG_PROFILE")) profile_print();
+     fprintf(stderr, "[exec] native blocks %llu, interpreted instructions %llu, %zu uncovered entry points\n",
+             (unsigned long long)exec_native_blocks, (unsigned long long)exec_interp_instrs, s_nmiss);
++    if (exec_hle_calls) {
++        fprintf(stderr, "[exec] system ROM calls handled natively: %llu\n", (unsigned long long)exec_hle_calls);
++        if (getenv("NG_PROFILE"))
++            for (int i = 0; i < HLE_COUNTED && s_hle_count[i].n; i++)
++                fprintf(stderr, "[profile] %10llu calls to $%06X\n",
++                        (unsigned long long)s_hle_count[i].n, s_hle_count[i].pc);
++    }
+     (void)total;
+ }
+ 
+diff --git a/src/io.c b/src/io.c
+index dd74dba..e2956ff 100644
+--- a/src/io.c
++++ b/src/io.c
+@@ -9,6 +9,10 @@
+  *   $3A0001-$3A001F (w, odd) system latch: A1-A3 pick the bit, A4 is its value
+  *
+  * All button bits are active-low on the bus; ng_input_t is active-high.
++ *
++ * On the Neo Geo CD (io_set_cd) $380000 reports a home system with its
++ * internal memory card present, and the latch bits that swap in the system
++ * ROM's vectors, fix tiles and sound driver do nothing: they are all RAM.
+  */
+ #include "ng_internal.h"
+ #include <neogeorecomp/bus.h>
+@@ -16,7 +20,9 @@
+ #include <time.h>
+ 
+ static ng_input_t s_in;
+-static int s_mvs;
++static int s_mvs, s_cd;
++
++void io_set_cd(int cd) { s_cd = cd; }
+ 
+ void io_set_inputs(const ng_input_t *in) { s_in = *in; }
+ 
+@@ -97,7 +103,7 @@ static uint8_t status_a(void) {
+ }
+ 
+ static uint8_t status_b(void) {
+-    uint8_t v = 0x7F;                 /* bits 4-6: no memory card */
++    uint8_t v = s_cd ? 0x0F : 0x7F;   /* bits 4-5: card inserted (0); 6: write-protected */
+     if (s_in.start1) v &= (uint8_t)~0x01;
+     if (s_in.select1) v &= (uint8_t)~0x02;
+     if (s_in.start2) v &= (uint8_t)~0x04;
+@@ -130,9 +136,9 @@ static void system_latch(uint32_t a) {
+     int bit = (a >> 4) & 1;
+     switch ((a >> 1) & 7) {
+     case 0: break;                                   /* shadow */
+-    case 1: bus_select_bios_vectors(!bit); break;    /* SWPBIOS / SWPROM */
++    case 1: if (!s_cd) bus_select_bios_vectors(!bit); break;    /* SWPBIOS / SWPROM */
+     case 2: case 3: case 4: break;                   /* memory card control */
+-    case 5: video_set_fix_bios(!bit); audio_select_bios_rom(!bit); break;  /* BRDFIX / CRTFIX */
++    case 5: if (!s_cd) { video_set_fix_bios(!bit); audio_select_bios_rom(!bit); } break;  /* BRDFIX / CRTFIX */
+     case 6: bus_set_backup_lock(!bit); break;        /* SRAMLOCK / SRAMUNLOCK */
+     case 7: pal_select_bank(bit ? 0 : 1); break;     /* PALBANK1 / PALBANK0 */
+     }
+diff --git a/src/lspc.c b/src/lspc.c
+index adf6bfd..7528760 100644
+--- a/src/lspc.c
++++ b/src/lspc.c
+@@ -16,6 +16,10 @@
+  * reload+1 pixels after being loaded; the control bits decide whether it
+  * raises IRQ2 and whether it reloads on TIMERLOW writes, at VBlank, or
+  * when it expires.
++ *
++ * Cartridge boards raise VBlank on IRQ1 and the timer on IRQ2; the Neo Geo
++ * CD swaps them (VBlank IRQ2, timer IRQ1). IRQACK's bits follow the source,
++ * not the level: bit 2 acknowledges VBlank and bit 1 the timer on both.
+  */
+ #include "ng_internal.h"
+ #include <neogeorecomp/cpu.h>
+@@ -29,6 +33,12 @@ static uint8_t  s_anim_speed, s_anim_frames, s_anim_disabled;
+ static uint8_t  s_timer_ctrl;
+ static uint32_t s_timer_reload;
+ static int64_t  s_timer_deadline = INT64_MAX;
++static uint8_t  s_vblank_bit = 1, s_timer_bit = 2;    /* ng_irq_pending bits */
++
++void lspc_set_irq_levels(int vblank, int timer) {
++    s_vblank_bit = (uint8_t)(1 << (vblank - 1));
++    s_timer_bit = (uint8_t)(1 << (timer - 1));
++}
+ 
+ enum {
+     TMR_IRQ_ENABLE   = 0x10,
+@@ -59,12 +69,12 @@ int64_t lspc_timer_deadline(void) { return s_timer_deadline; }
+ void lspc_timer_fire(void) {
+     int64_t at = s_timer_deadline;
+     s_timer_deadline = INT64_MAX;
+-    if (s_timer_ctrl & TMR_IRQ_ENABLE) ng_irq_pending |= 2;
++    if (s_timer_ctrl & TMR_IRQ_ENABLE) ng_irq_pending |= s_timer_bit;
+     if (s_timer_ctrl & TMR_LOAD_REPEAT) timer_load(at);
+ }
+ 
+ void lspc_vblank(void) {
+-    ng_irq_pending |= 1;
++    ng_irq_pending |= s_vblank_bit;
+     if (!s_anim_disabled) {
+         if (s_anim_frames == 0) {
+             s_anim_frames = s_anim_speed;
+@@ -111,8 +121,8 @@ void lspc_write(uint32_t addr, uint16_t v) {
+         break;
+     case 0xC:
+         if (v & 1) ng_irq_pending &= (uint8_t)~4;
+-        if (v & 2) ng_irq_pending &= (uint8_t)~2;
+-        if (v & 4) ng_irq_pending &= (uint8_t)~1;
++        if (v & 2) ng_irq_pending &= (uint8_t)~s_timer_bit;
++        if (v & 4) ng_irq_pending &= (uint8_t)~s_vblank_bit;
+         exec_irq_changed();
+         break;
+     case 0xE: break;   /* TIMERSTOP only matters on PAL boards */
+diff --git a/src/neogeo.c b/src/neogeo.c
+index 3d16236..3f30cc1 100644
+--- a/src/neogeo.c
++++ b/src/neogeo.c
+@@ -25,7 +25,8 @@ static uint32_t s_fb[NG_SCREEN_W * NG_SCREEN_H];
+ #define MAX_SHOTS 64
+ typedef struct {
+     const char *rom_path, *bios_path, *record, *input, *dump_misses, *bios_name, *wav;
+-    int headless, interp, verify, scale, mute;
++    const char *game_path, *memcard;
++    int headless, interp, verify, scale, mute, country;
+     long frames;
+     struct { long frame; const char *path; } shots[MAX_SHOTS];
+     int nshots;
+@@ -47,12 +48,17 @@ static void usage(const char *prog) {
+         "  --dump-misses FILE    write interpreted entry points for the recompiler\n"
+         "  --scale N             window scale (default 3)\n"
+         "  --wav FILE            write the audio to a WAV file\n"
+-        "  --mute                no sound from the window\n", prog);
++        "  --mute                no sound from the window\n"
++        "Neo Geo CD games:\n"
++        "  --game-path DIR       the disc's files: IPL.TXT and what it lists (default: game)\n"
++        "  --country N           0 Japan, 1 USA, 2 Europe (default 0)\n"
++        "  --memcard FILE        the memory card's contents, kept between runs\n", prog);
+ }
+ 
+ static int parse_args(int argc, char **argv, options_t *o) {
+     memset(o, 0, sizeof(*o));
+     o->rom_path = "roms"; o->scale = 3; o->frames = -1; o->bios_name = "sp-s2.sp1";
++    o->game_path = "game";
+     for (int i = 1; i < argc; i++) {
+         const char *a = argv[i];
+         const char *next = i + 1 < argc ? argv[i + 1] : NULL;
+@@ -69,6 +75,9 @@ static int parse_args(int argc, char **argv, options_t *o) {
+         else if (!strcmp(a, "--scale") && next) { o->scale = atoi(next); i++; }
+         else if (!strcmp(a, "--wav") && next) { o->wav = next; i++; }
+         else if (!strcmp(a, "--mute")) o->mute = 1;
++        else if (!strcmp(a, "--game-path") && next) { o->game_path = next; i++; }
++        else if (!strcmp(a, "--country") && next) { o->country = atoi(next); i++; }
++        else if (!strcmp(a, "--memcard") && next) { o->memcard = next; i++; }
+         else if (!strcmp(a, "--screenshot") && next) {
+             const char *colon = strchr(next, ':');
+             if (!colon || o->nshots == MAX_SHOTS) { usage(argv[0]); return -1; }
+@@ -184,7 +193,7 @@ static void run_frame(void) {
+     audio_sync();
+ }
+ 
+-static void power_on(void) {
++static void power_on(int cd) {
+     ng_cycles = 0;
+     ng_frame_start = 0;
+     bus_reset();
+@@ -193,8 +202,45 @@ static void power_on(void) {
+     video_set_fix_bios(1);
+     audio_select_bios_rom(1);
+     audio_reset();
+-    exec_reset();
+-    ng_irq_pending = 4;        /* IRQ3 is asserted at power-on until the BIOS acks it */
++    exec_reset();              /* SSP and PC from $000000: on the CD, the program's own vectors */
++    ng_irq_pending = cd ? 0 : 4;   /* IRQ3 is asserted at power-on until the BIOS acks it */
++}
++
++/* From power-on to the last frame; shared by cartridge and CD games. */
++static int run(const options_t *o, const char *name, const char *title, size_t nfuncs, int cd) {
++    if (platform_init(title, o->scale, o->headless, o->record)) return 1;
++    if (o->mute) platform_mute();
++    if (o->wav && platform_wav(o->wav)) return 1;
++
++    fprintf(stderr, "[neogeorecomp] %s: %zu recompiled entry points%s\n", name, nfuncs,
++            (o->interp || nfuncs == 0) ? ", interpreter only" : "");
++    power_on(cd);
++
++    static int16_t samples[4096 * 2];
++    for (long frame = 0; o->frames < 0 || frame < o->frames; frame++) {
++        ng_input_t in;
++        memset(&in, 0, sizeof(in));
++        if (!platform_frame(frame == 0 ? NULL : s_fb, &in)) break;
++        script_input(frame, &in);
++        io_set_inputs(&in);
++        run_frame();
++        platform_audio(samples, audio_take_samples(samples, 4096));
++        for (int i = 0; i < o->nshots; i++)
++            if (o->shots[i].frame == frame) {
++                if (write_png(o->shots[i].path, s_fb, NG_SCREEN_W, NG_SCREEN_H))
++                    fprintf(stderr, "error: cannot write %s\n", o->shots[i].path);
++                else
++                    fprintf(stderr, "[neogeorecomp] frame %ld -> %s\n", frame, o->shots[i].path);
++            }
++    }
++    platform_frame(s_fb, &(ng_input_t){0});
++
++    exec_report();
++    if (o->dump_misses) exec_dump_misses(o->dump_misses);
++    platform_shutdown();
++    video_shutdown();
++    audio_shutdown();
++    return 0;
+ }
+ 
+ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -230,7 +276,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+         vroms[nv] = v;
+     }
+ 
+-    ng_board_t board = {prom, game->prom_size, bios, 1};
++    ng_board_t board = {prom, game->prom_size, bios, 1, 0};
+     bus_init(&board);
+     io_reset(1);
+     video_load(crom, game->crom_size, srom, srom_sz, sfix, lo);
+@@ -238,37 +284,36 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+     audio_init(m1, m1_sz, sm1, vroms, vsizes, nv);
+     exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
+     exec_set_verify(o.verify);
+-    if (platform_init(game->title, o.scale, o.headless, o.record)) return 1;
+-    if (o.mute) platform_mute();
+-    if (o.wav && platform_wav(o.wav)) return 1;
++    return run(&o, game->name, game->title, nfuncs, 0);
++}
+ 
+-    fprintf(stderr, "[neogeorecomp] %s: %zu recompiled entry points%s\n", game->name, nfuncs,
+-            (o.interp || nfuncs == 0) ? ", interpreter only" : "");
+-    power_on();
++/* The Neo Geo CD: program, sprite, fix, PCM and Z80 RAM filled from the
++ * disc's files, a stand-in system ROM whose entry points are native
++ * (cdbios.c), VBlank on IRQ2 and the timer on IRQ1. */
++int ng_main_cd(int argc, char **argv, const ng_cd_game_t *game,
++               const ng_func_entry_t *funcs, size_t nfuncs) {
++    options_t o;
++    platform_early_init();
++    if (parse_args(argc, argv, &o)) return 2;
++    if (o.input && load_script(o.input)) return 1;
+ 
+-    static int16_t samples[4096 * 2];
+-    for (long frame = 0; o.frames < 0 || frame < o.frames; frame++) {
+-        ng_input_t in;
+-        memset(&in, 0, sizeof(in));
+-        if (!platform_frame(frame == 0 ? NULL : s_fb, &in)) break;
+-        script_input(frame, &in);
+-        io_set_inputs(&in);
+-        run_frame();
+-        platform_audio(samples, audio_take_samples(samples, 4096));
+-        for (int i = 0; i < o.nshots; i++)
+-            if (o.shots[i].frame == frame) {
+-                if (write_png(o.shots[i].path, s_fb, NG_SCREEN_W, NG_SCREEN_H))
+-                    fprintf(stderr, "error: cannot write %s\n", o.shots[i].path);
+-                else
+-                    fprintf(stderr, "[neogeorecomp] frame %ld -> %s\n", frame, o.shots[i].path);
+-            }
++    ng_cd_rams_t r;
++    if (ng_cd_load(o.game_path, &r)) {
++        fprintf(stderr, "error: cannot load the disc's files from %s\n", o.game_path);
++        return 1;
+     }
+-    platform_frame(s_fb, &(ng_input_t){0});
+-
+-    exec_report();
+-    if (o.dump_misses) exec_dump_misses(o.dump_misses);
+-    platform_shutdown();
+-    video_shutdown();
+-    audio_shutdown();
+-    return 0;
++    static uint8_t bios[0x80000];
++    cdbios_build_rom(bios, sizeof(bios));
++    ng_board_t board = {r.prg, NG_CD_PRG_SIZE, bios, 0, 1};
++    bus_init(&board);
++    io_set_cd(1);
++    io_reset(0);
++    lspc_set_irq_levels(2, 1);
++    video_load(r.spr, NG_CD_SPR_SIZE, r.fix, NG_CD_FIX_SIZE, NULL, NULL);
++    audio_init_cd(r.z80, NG_CD_Z80_SIZE, r.pcm, NG_CD_PCM_SIZE);
++    free(r.spr); free(r.fix); free(r.z80);       /* copied; program and PCM RAM stay live */
++    exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
++    exec_set_verify(o.verify);
++    if (cdbios_install(o.country, o.memcard)) return 1;
++    return run(&o, game->name, game->title, nfuncs, 1);
+ }
+diff --git a/src/ng_internal.h b/src/ng_internal.h
+index 7031a9e..6059fb3 100644
+--- a/src/ng_internal.h
++++ b/src/ng_internal.h
+@@ -24,7 +24,8 @@
+ #define NG_SCREEN_W          320
+ #define NG_SCREEN_H          224
+ 
+-/* ---- interrupts (level 1 = VBlank, 2 = LSPC timer, 3 = cold reset) ---- */
++/* ---- interrupts (cartridge: level 1 = VBlank, 2 = LSPC timer; Neo Geo CD:
++ * 2 = VBlank, 1 = timer; 3 = cold reset) ---- */
+ extern uint8_t ng_irq_pending;           /* bit n-1 = level n pending */
+ static inline int ng_irq_level(void) {
+     return (ng_irq_pending & 4) ? 3 : (ng_irq_pending & 2) ? 2 : (ng_irq_pending & 1) ? 1 : 0;
+@@ -39,6 +40,7 @@ static inline int ng_vpos(void) {
+ 
+ /* ---- LSPC: VRAM, raster counter, timer IRQ, auto-animation (lspc.c) ---- */
+ void     lspc_reset(void);
++void     lspc_set_irq_levels(int vblank, int timer);   /* default 1, 2; the CD uses 2, 1 */
+ uint16_t lspc_read(uint32_t addr);
+ void     lspc_write(uint32_t addr, uint16_t v);
+ void     lspc_vblank(void);              /* IRQ1 time: auto-anim + timer autoload */
+@@ -54,13 +56,16 @@ void     pal_select_bank(int bank);
+ 
+ /* ---- renderer (video.c) ---- */
+ int  video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_t srom_size,
+-                const uint8_t *sfix, const uint8_t *zoom_rom);
++                const uint8_t *sfix, const uint8_t *zoom_rom);   /* sfix, zoom_rom may be NULL */
+ void video_set_fix_bios(int bios);       /* 1 = BIOS SFIX, 0 = cart S ROM */
++void video_set_layers(int video, int sprites, int fix);   /* Neo Geo CD BIOSF_VIDEOEN */
++void video_make_zoom_rom(uint8_t *out);  /* 64 KB L0 table, identical to 000-lo.lo's */
+ void video_render_line(int line, uint32_t *row);   /* line 0..223 */
+ void video_shutdown(void);
+ 
+ /* ---- I/O ports, system latch, RTC (io.c) ---- */
+ void    io_reset(int mvs);
++void    io_set_cd(int cd);              /* Neo Geo CD status bits and latches */
+ uint8_t io_read8(uint32_t addr);
+ void    io_write8(uint32_t addr, uint8_t v);
+ void    io_set_inputs(const ng_input_t *in);
+@@ -68,6 +73,8 @@ void    io_set_inputs(const ng_input_t *in);
+ /* ---- audio: Z80 + YM2610 (audio.c) ---- */
+ int     audio_init(const uint8_t *m1, size_t m1_size, const uint8_t *sm1,
+                    const uint8_t *const *vroms, const size_t *vrom_sizes, int nvrom);
++int     audio_init_cd(const uint8_t *z80_ram, size_t size, const uint8_t *pcm, size_t pcm_size);
++uint8_t *audio_z80_ram(void);           /* Neo Geo CD: the Z80's 64 KB RAM; NULL on cartridges */
+ void    audio_reset(void);
+ void    audio_sync(void);                /* run the Z80 up to ng_cycles */
+ void    audio_command(uint8_t cmd);      /* 68k write to $320000 */
+@@ -79,6 +86,7 @@ void    audio_shutdown(void);
+ 
+ /* ---- execution engine (exec.c) ---- */
+ void exec_init(const ng_func_entry_t *funcs, size_t nfuncs, int interp_only);
++void exec_add_hle(uint32_t addr, ng_func_t fn);   /* native system ROM entry (Neo Geo CD BIOS) */
+ void exec_reset(void);
+ void exec_run(int64_t until);            /* run the 68000 until ng_cycles >= until */
+ void exec_report(void);
+@@ -88,6 +96,10 @@ void exec_irq_changed(void);            /* an IRQ line changed (tell Musashi if
+ void exec_event_changed(int64_t at);    /* an event was scheduled; end the slice early if needed */
+ extern uint64_t exec_native_blocks, exec_interp_instrs;
+ 
++/* ---- Neo Geo CD system ROM, high level (cdbios.c) ---- */
++void cdbios_build_rom(uint8_t *rom, size_t size);   /* the stand-in image at $C00000 */
++int  cdbios_install(int country, const char *card_path);   /* after the program is in RAM */
++
+ /* ---- host platform (platform.c) ---- */
+ void platform_early_init(void);       /* crash reporting; call first */
+ int  platform_init(const char *title, int scale, int headless, const char *record_path);
+diff --git a/src/romload.c b/src/romload.c
+index aa1708a..8ab5357 100644
+--- a/src/romload.c
++++ b/src/romload.c
+@@ -47,6 +47,75 @@ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g) {
+ 
+ /* C ROMs come in pairs holding bitplanes 0-1 and 2-3; the renderer wants
+  * them byte-interleaved (even byte from the first file). */
++/* IPL.TXT: one "NAME.EXT,bank,offset" per line (offset in hex), ended by
++ * $1A. The extension says where a file goes: PRG program RAM, SPR sprite
++ * RAM (1 MB banks), FIX fix RAM, PCM ADPCM RAM (512 KB banks), Z80 Z80 RAM.
++ * Sprite and fix data are stored on the disc in the same layout as
++ * cartridge C ROMs (odd/even interleaved) and S ROMs. */
++int ng_cd_load(const char *dir, ng_cd_rams_t *r) {
++    memset(r, 0, sizeof(*r));
++    size_t ipl_size;
++    uint8_t *ipl = ng_read_file(dir, "IPL.TXT", &ipl_size);
++    if (!ipl) return -1;
++    r->prg = (uint8_t *)calloc(1, NG_CD_PRG_SIZE);
++    r->spr = (uint8_t *)calloc(1, NG_CD_SPR_SIZE);
++    r->fix = (uint8_t *)calloc(1, NG_CD_FIX_SIZE);
++    r->pcm = (uint8_t *)calloc(1, NG_CD_PCM_SIZE);
++    r->z80 = (uint8_t *)calloc(1, NG_CD_Z80_SIZE);
++    int rc = 0, nfiles = 0;
++    size_t pos = 0;
++    while (pos < ipl_size && ipl[pos] != 0x1A) {
++        char line[128];
++        size_t n = 0;
++        while (pos < ipl_size && ipl[pos] != '\n' && ipl[pos] != 0x1A) {
++            if (ipl[pos] != '\r' && n + 1 < sizeof(line)) line[n++] = (char)ipl[pos];
++            pos++;
++        }
++        if (pos < ipl_size && ipl[pos] == '\n') pos++;
++        line[n] = 0;
++        if (!n) continue;
++        char name[64];
++        unsigned bank = 0, offset = 0;
++        char *c1 = strchr(line, ','), *c2 = c1 ? strchr(c1 + 1, ',') : NULL;
++        if (!c1 || !c2 || (size_t)(c1 - line) >= sizeof(name)) {
++            fprintf(stderr, "error: IPL.TXT: cannot read \"%s\"\n", line); rc = -1; break;
++        }
++        memcpy(name, line, (size_t)(c1 - line));
++        name[c1 - line] = 0;
++        bank = (unsigned)strtoul(c1 + 1, NULL, 10);
++        offset = (unsigned)strtoul(c2 + 1, NULL, 16);
++        const char *ext = strrchr(name, '.');
++        ext = ext ? ext + 1 : "";
++        uint8_t *dst; size_t room; uint32_t at;
++        if (!strcmp(ext, "PRG")) { dst = r->prg; room = NG_CD_PRG_SIZE; at = offset; }
++        else if (!strcmp(ext, "SPR")) { dst = r->spr; room = NG_CD_SPR_SIZE; at = bank * 0x100000u + offset; }
++        else if (!strcmp(ext, "FIX")) { dst = r->fix; room = NG_CD_FIX_SIZE; at = offset; }
++        else if (!strcmp(ext, "PCM")) { dst = r->pcm; room = NG_CD_PCM_SIZE; at = bank * 0x80000u + offset; }
++        else if (!strcmp(ext, "Z80")) { dst = r->z80; room = NG_CD_Z80_SIZE; at = offset; }
++        else { fprintf(stderr, "error: IPL.TXT: %s: unsupported file type\n", name); rc = -1; break; }
++        size_t size;
++        uint8_t *data = ng_read_file(dir, name, &size);
++        if (!data) { rc = -1; break; }
++        if (at > room || size > room - at) {
++            fprintf(stderr, "error: IPL.TXT: %s (%zu bytes at $%X) does not fit\n", name, size, at);
++            free(data); rc = -1; break;
++        }
++        memcpy(dst + at, data, size);
++        free(data);
++        if (dst == r->prg && at + size > r->prg_end) r->prg_end = (uint32_t)(at + size);
++        nfiles++;
++    }
++    free(ipl);
++    if (!rc && (!nfiles || !r->prg_end)) { fprintf(stderr, "error: IPL.TXT loads no program\n"); rc = -1; }
++    if (rc) ng_cd_free(r);
++    return rc;
++}
++
++void ng_cd_free(ng_cd_rams_t *r) {
++    free(r->prg); free(r->spr); free(r->fix); free(r->pcm); free(r->z80);
++    memset(r, 0, sizeof(*r));
++}
++
+ uint8_t *ng_load_crom(const char *dir, const ng_game_t *g) {
+     uint8_t *crom = (uint8_t *)calloc(1, g->crom_size);
+     size_t at = 0;
+diff --git a/src/romload.h b/src/romload.h
+index 6ebaa9a..8a6453b 100644
+--- a/src/romload.h
++++ b/src/romload.h
+@@ -9,4 +9,19 @@ void     ng_swap16(uint8_t *p, size_t n);
+ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g);   /* g->prom_size bytes, 68k order */
+ uint8_t *ng_load_crom(const char *dir, const ng_game_t *g);   /* odd/even pairs interleaved */
+ 
++/* Neo Geo CD: the files a disc's IPL.TXT lists, each in the RAM the system
++ * ROM uploads it to. Sizes are the hardware's. */
++#define NG_CD_PRG_SIZE 0x200000u     /* program RAM, $000000 */
++#define NG_CD_SPR_SIZE 0x400000u     /* sprite RAM, 4 x 1 MB banks */
++#define NG_CD_FIX_SIZE 0x20000u      /* fix RAM */
++#define NG_CD_PCM_SIZE 0x100000u     /* ADPCM RAM, 2 x 512 KB banks */
++#define NG_CD_Z80_SIZE 0x10000u      /* Z80 RAM */
++typedef struct {
++    uint8_t *prg, *spr, *fix, *pcm, *z80;
++    uint32_t prg_end;                /* one past the highest program byte loaded */
++} ng_cd_rams_t;
++
++int  ng_cd_load(const char *dir, ng_cd_rams_t *r);   /* 0 = loaded; messages on stderr */
++void ng_cd_free(ng_cd_rams_t *r);
++
+ #endif
+diff --git a/src/video.c b/src/video.c
+index 8896d12..422016e 100644
+--- a/src/video.c
++++ b/src/video.c
+@@ -14,6 +14,9 @@
+  *
+  * C ROM tiles are 16x16, 128 bytes once the odd/even ROMs are interleaved,
+  * right half first; they are decoded to one byte per pixel at load time.
++ *
++ * Without an L0 ROM (the Neo Geo CD build reads no system files) the table
++ * is generated: video_make_zoom_rom() reproduces 000-lo.lo exactly.
+  */
+ #include "ng_internal.h"
+ #include <stdlib.h>
+@@ -30,6 +33,7 @@ static uint8_t *s_fix_cart, *s_fix_bios;
+ static size_t   s_fix_cart_tiles;
+ static int      s_fix_use_bios = 1;
+ static uint8_t  s_zoom_rom[0x10000];
++static int      s_show_video = 1, s_show_sprites = 1, s_show_fix = 1;
+ 
+ /* Which of a tile's 16 pixels survive horizontal shrink value n (n+1 of them). */
+ static const uint8_t s_zoom_x[16][16] = {
+@@ -76,6 +80,33 @@ void pal_write(uint32_t addr, uint16_t v) {
+ 
+ void pal_select_bank(int bank) { s_pal_bank = bank & 1; }
+ 
++/* ---- the L0 ROM ----
++ * Vertical shrink value y keeps y+1 of a sprite's 256 lines. Lines join in a
++ * fixed order as y grows: the row within a tile is the outer loop and the
++ * tile the inner one, each in 4-bit bit-reversed order with the top bit
++ * flipped (8, 0, 12, 4, 10, 2, ...). Table y lists its lines in ascending
++ * order as (tile << 4 | row), padded with $FF. Twice over, this matches the
++ * 128 KB 000-lo.lo dump: CRC32 5A86CFF2, SHA-1 5992277D...EAF7E4A. */
++
++static int bitrev4_flip(int k) {
++    return (((k & 1) << 3) | ((k & 2) << 1) | ((k & 4) >> 1) | ((k & 8) >> 3)) ^ 8;
++}
++
++void video_make_zoom_rom(uint8_t *out) {
++    uint8_t order[256];
++    for (int level = 0; level < 16; level++)
++        for (int i = 0; i < 16; i++)
++            order[level * 16 + i] = (uint8_t)((bitrev4_flip(i) << 4) | bitrev4_flip(level));
++    for (int y = 0; y < 256; y++) {
++        uint8_t kept[256] = {0};
++        for (int k = 0; k <= y; k++) kept[order[k]] = 1;
++        int n = 0;
++        for (int line = 0; line < 256; line++)
++            if (kept[line]) out[(y << 8) | n++] = (uint8_t)line;
++        while (n < 256) out[(y << 8) | n++] = 0xFF;
++    }
++}
++
+ /* ---- loading ---- */
+ 
+ static void decode_sprites(const uint8_t *crom, size_t size) {
+@@ -122,14 +153,22 @@ int video_load(const uint8_t *crom, size_t crom_size, const uint8_t *srom, size_
+     decode_sprites(crom, crom_size);
+     s_fix_cart = decode_fix(srom, srom_size);
+     s_fix_cart_tiles = srom_size / 32;
+-    s_fix_bios = decode_fix(sfix, 0x20000);
+-    memcpy(s_zoom_rom, zoom_rom, sizeof(s_zoom_rom));
++    /* The Neo Geo CD has no system fix ROM: the fix layer always comes from
++     * fix RAM (srom). */
++    s_fix_bios = sfix ? decode_fix(sfix, 0x20000) : NULL;
++    s_fix_use_bios = sfix != NULL;
++    if (zoom_rom) memcpy(s_zoom_rom, zoom_rom, sizeof(s_zoom_rom));
++    else video_make_zoom_rom(s_zoom_rom);
+     for (int b = 0; b < 2; b++)
+         for (int i = 0; i < 0x1000; i++) s_pens[b][i] = color_to_argb(0);
+     return 0;
+ }
+ 
+-void video_set_fix_bios(int bios) { s_fix_use_bios = bios; }
++void video_set_fix_bios(int bios) { s_fix_use_bios = bios && s_fix_bios; }
++
++void video_set_layers(int video, int sprites, int fix) {
++    s_show_video = video; s_show_sprites = sprites; s_show_fix = fix;
++}
+ 
+ void video_shutdown(void) {
+     free(s_spr); free(s_fix_cart); free(s_fix_bios);
+@@ -220,8 +259,9 @@ static void draw_fix(int scanline, uint32_t *row) {
+ 
+ void video_render_line(int line, uint32_t *row) {
+     int scanline = line + NG_FIRST_VISIBLE;
+-    uint32_t backdrop = s_pens[s_pal_bank][0xFFF];
++    uint32_t backdrop = s_show_video ? s_pens[s_pal_bank][0xFFF] : 0xFF000000u;
+     for (int i = 0; i < NG_SCREEN_W; i++) row[i] = backdrop;
+-    draw_sprites(scanline, row);
+-    draw_fix(scanline, row);
++    if (!s_show_video) return;
++    if (s_show_sprites) draw_sprites(scanline, row);
++    if (s_show_fix) draw_fix(scanline, row);
+ }
+diff --git a/tools/m68krecomp/emit.c b/tools/m68krecomp/emit.c
+index 01c016d..f6d6376 100644
+--- a/tools/m68krecomp/emit.c
++++ b/tools/m68krecomp/emit.c
+@@ -411,6 +411,8 @@ void rc_emit_insn(FILE *o, const rc_ctx_t *ctx, const insn_t *in) {
+     case OP_SCC: {
+         char val[48];
+         snprintf(val, sizeof(val), "(uint8_t)(%s ? 0xFF : 0x00)", k_cc[in->cond]);
++        if (in->dst.mode == EA_DN)     /* 6 cycles when true, 4 when false */
++            fprintf(o, "if (%s) ng_cycles += 2; ", k_cc[in->cond]);
+         ea_write(o, &in->dst, 1, val, "ad");
+         break;
+     }
+diff --git a/tools/m68krecomp/recomp.c b/tools/m68krecomp/recomp.c
+index fb42399..b5d76be 100644
+--- a/tools/m68krecomp/recomp.c
++++ b/tools/m68krecomp/recomp.c
+@@ -511,6 +511,40 @@ int ng_recomp_main(int argc, char **argv, const ng_game_t *game) {
+     return generate(out, nfiles, game->name, scan_pointers);
+ }
+ 
++/* Neo Geo CD: the program comes from the disc's files (IPL.TXT) into
++ * program RAM at $000000; the system ROM is high level, so it is not a
++ * region. Seeds: the program's own vectors and the header entry points. */
++int ng_recomp_main_cd(int argc, char **argv, const ng_cd_game_t *game) {
++    const char *game_path = "game", *out = "generated";
++    const char *entries[16];
++    int nentries = 0, nfiles = 16, scan_pointers = 1;
++    for (int i = 1; i < argc; i++) {
++        const char *a = argv[i], *next = i + 1 < argc ? argv[i + 1] : NULL;
++        if (!strcmp(a, "--game-path") && next) { game_path = next; i++; }
++        else if (!strcmp(a, "--out") && next) { out = next; i++; }
++        else if (!strcmp(a, "--files") && next) { nfiles = atoi(next); i++; }
++        else if (!strcmp(a, "--no-pointer-scan")) scan_pointers = 0;
++        else if (!strcmp(a, "--entries") && next && nentries < 16) { entries[nentries++] = next; i++; }
++        else {
++            fprintf(stderr, "usage: %s [--game-path DIR] [--out DIR] [--files N] [--entries FILE]...\n", argv[0]);
++            return 2;
++        }
++    }
++    if (nfiles < 1) nfiles = 1;
++
++    ng_cd_rams_t r;
++    if (ng_cd_load(game_path, &r)) { fprintf(stderr, "error: cannot load the disc's files from %s\n", game_path); return 1; }
++    uint32_t size = (r.prg_end + 0xFFFFu) & ~0xFFFFu;
++    add_region("prg", 0x000000, size, r.prg);
++
++    m68k_init();
++    m68k_set_cpu_type(M68K_CPU_TYPE_68000);
++    for (int v = 1; v < 64; v++) add_seed(rd32(v * 4));    /* system ROM targets fall outside: ignored */
++    add_seed(0x122); add_seed(0x128); add_seed(0x12E); add_seed(0x134);
++    for (int i = 0; i < nentries; i++) if (load_entries(entries[i])) return 1;
++    return generate(out, nfiles, game->name, scan_pointers);
++}
++
+ /* ---- raw images ----
+  * m68krecomp --raw FILE --base ADDR [--entry ADDR]... --prefix P --out DIR
+  * Recompiles a flat big-endian 68000 image (the conformance corpus uses

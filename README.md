@@ -13,19 +13,37 @@ extracted files, screenshots) is ever committed.
   drawn by interpolating sprites (see `docs/feasibility.md`, "Frame rate").
 - A sharper picture than the original 320x224: higher internal resolution for scaled sprites,
   plus filters.
-- Xbox and PlayStation controllers, and keyboard and mouse.
+- Xbox and PlayStation controllers, and keyboard; the mouse for menus.
 - Achievements: our own set (the game has none), reported to RecompLauncher.
 
 ## Status
-Feasibility done (`docs/feasibility.md`): the disc's program is ~25K 68000 instructions with no
-overlays, no self-modifying code, no raster effects, and 9 BIOS calls.
-[neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) recompiles it as it is: 26.5K
-instructions, and the C compiles. Next (`docs/ROADMAP.md`, phase 1): its runtime gets the Neo Geo
-CD board and a high-level BIOS, to boot to the title screen.
+Phase 1 done (`docs/ROADMAP.md`): the recompiled program boots, plays its attract mode and plays a
+game, headless, on [neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) with our Neo Geo
+CD board and high-level BIOS (`patches/`). No system files are needed. Every recompiled block
+checks out against the interpreter (`--verify`, 0 mismatches, equal cycle counts). Sound effects
+play; CD-audio music is phase 2, and the window, controllers and scaling are phase 3.
+
+## Getting started (Linux)
+Needs git, CMake 3.20+, Ninja or make, a C/C++ compiler and Python 3.
+```
+scripts/setup.sh                                   # neogeorecomp v0.2.0 + our patches
+python3 tools/extract_disc.py "/path/to/2020 Super Baseball (JP).chd" --out game
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSB2020_GAME_DIR=game
+cmake --build build
+build/sb2020 --game-path game --headless --frames 900 --screenshot 899:captures/title.png
+```
+`extract_disc.py` takes a `.chd`, a `.cue` with its `.bin`, or an `.iso` of the data track, and
+checks every file against the known release. Useful runtime options: `--input tests/play.txt`
+(scripted buttons), `--verify`, `--interp`, `--memcard FILE`, `--country 0|1|2`, `--wav FILE`;
+`--help` lists the rest. The window build needs SDL; it is headless-only until phase 3.
 
 ## Layout
+- `src/`       - the game (`main.c`) and the generator (`recomp_main.c`)
+- `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS) and to Musashi
+- `scripts/`   - `setup.sh`: fetches neogeorecomp at the pinned revision and applies the patches
+- `tests/`     - input scripts for headless runs
 - `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis)
-- `tools/`     - our helper scripts: `chd_extract_data.py` (data track out of a CHD),
+- `tools/`     - `extract_disc.py` (the disc's files out of a CHD/CUE/ISO),
                  `find_code.py` (68000 code discovery; needs `capstone`)
-- `third_party/` - upstream clones such as neogeorecomp (gitignored)
+- `third_party/` - neogeorecomp, cloned by `setup.sh` (gitignored)
 - `game/`      - your extracted disc files (gitignored, copyrighted)

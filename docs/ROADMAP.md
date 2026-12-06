@@ -7,7 +7,7 @@
 - **120/144 Hz**: the game ticks at 59.19 Hz; in-between frames come from sprite interpolation.
 - **A sharper picture** than 320x224: shrunk sprites drawn with true scaling at a higher internal
   resolution, plus filters.
-- **Xbox and PlayStation controllers, keyboard and mouse.**
+- **Xbox and PlayStation controllers and keyboard; the mouse for menus.**
 - **Achievements**: our own set (the game has none), reported to RecompLauncher.
 
 ## Phase 0 - feasibility (done, 2026-12-06)
@@ -22,29 +22,44 @@
   - Its runtime is the MVS board and runs the real MVS BIOS, so the CD board and a high-level BIOS
     are ours to add.
 
-## Phase 1 - boot to the title screen (headless)
-neogeorecomp pinned in `third_party/` (`scripts/setup.sh` clones it), our changes as `patches/`.
-- **Neo Geo CD board** in the runtime: 2 MB program RAM at `$000000` (no P ROM, no banking, vectors
-  in RAM); sprite, fix and PCM RAM filled from the disc files; Z80 RAM from `SOUND3.Z80`; 8 KB
-  memory card at `$800000`; interrupt levels swapped (VBlank = 2, timer = 1; acks unchanged).
-- **High-level BIOS** as native dispatch entries at `$C00438-$C00570` (table in feasibility.md):
-  each does its work and returns like `rts`. Boot: load the IPL.TXT files, set BIOS RAM
-  (`$10FD80..`), call USER with its requests; `SYSTEM_IO` reads inputs and the `$FEF8` CDDA pair.
-  Reads of BIOS ROM bytes the game makes (`$C00400`, `$C0044C`) get plausible values.
-- **Sprite shrink table**: no `000-lo.lo` from the player. Generate it (the
-  [L0 ROM](https://wiki.neogeodev.org/index.php/L0_ROM) layout is documented, the values aren't),
-  then check it against the real one where a tester has it.
-- Done when: `--headless --screenshot` shows the title; `--interp` and native frames match;
-  `--verify` reports 0 mismatches over attract mode; a profile pass leaves 0 interpreted instructions.
+## Phase 1 - boot to the title screen, headless (done, 2026-12-06)
+neogeorecomp pinned in `third_party/` by `scripts/setup.sh`, our changes in `patches/`:
+- **Neo Geo CD board** (`ng_main_cd`): IPL.TXT loader; 2 MB program RAM at `$000000` holding the
+  vectors and work RAM; sprite, fix, PCM and Z80 RAM from the disc's files; 8 KB memory card at
+  `$800000` (odd bytes); VBlank on IRQ2 and the timer on IRQ1; latch bits that swap in system ROM
+  data do nothing.
+- **High-level BIOS** (`src/cdbios.c`): native entries at the jump table addresses, checked before
+  recompiled code and kept out of `--verify`. Boot, SYSTEM_INT1, SYSTEM_RETURN, SYSTEM_IO (pads,
+  repeat, Start into PLAYER_START), CREDIT_CHECK and CREDIT_DOWN (home system: no credits), CARD
+  (its own 8 KB layout, saved with `--memcard`), CARD_ERROR, FIX_CLEAR, VIDEOEN; other entries log
+  once and return. The stand-in ROM image at `$C00000` says "home system" to code that reads it.
+- **L0 shrink table** generated, byte-identical to `000-lo.lo` (CRC32 `5a86cff2`): no system files
+  needed.
+- **Generator** `ng_recomp_main_cd` (program RAM as the one region; vectors and header entries as
+  seeds) and our `CMakeLists.txt`, which recompiles at build time from `SB2020_GAME_DIR`.
+- **Cycle accuracy**: MULU/MULS cost 38+2n on a 68000, and `Scc Dn` 6 when true. The emitter
+  charged neither, and Musashi missed one bit pair on positive MULS operands (manual: 17-bit source).
+  Fixed in both, and `--verify` now totals native against interpreted cycles: equal.
+
+Results:
+- Attract mode (intro, title, demos) and Start -> mode select -> team select -> a game, all
+  headless. The disc's `.SPR` files are in C ROM order as expected.
+- `--verify`: 3.36M blocks over 93 s of play, 0 mismatches, cycles equal; 0 interpreted
+  instructions and 0 uncovered entry points, so no profile seeds are needed yet.
+- `--interp` and native give identical frames (30 s of attract compared).
+- 93 s of play runs in 1.7 s headless (3.2 s with `--verify`).
+- Sound effects and voices (YM2610 FM/ADPCM) already play; the music is CD audio (phase 2).
 
 ## Phase 2 - sound
-Z80 driver in RAM (no banking) + ymfm (FM, SSG, ADPCM from `J_030.PCM`); CD audio: the 39 tracks
-from the disc, played on the `$FEF8` command/track pairs (play, loop, pause, resume).
+The Z80 driver, ymfm and PCM RAM already work (phase 1). Left: CD audio, the 39 tracks from the
+disc, played on the `$FEF8` command/track pairs (play, loop, pause, resume); the extractor decodes
+the CHD's FLAC hunks, and `.cue`/`.bin` audio tracks.
 
 ## Phase 3 - platform (SDL3)
 - Window: any size, aspect-correct (4:3 by default; stretch as an option), full screen, HiDPI, VRR.
-- Input: SDL3 gamepads (Xbox, PlayStation, Switch Pro; hot-plug, two players), keyboard, mouse;
-  remapping; on-screen prompts in the pad's own glyphs.
+- Input: SDL3 gamepads (Xbox, PlayStation, Switch Pro; hot-plug, two players), keyboard;
+  remapping; on-screen prompts in the pad's own glyphs. The mouse drives menus (ours, and the
+  settings overlay), not the game itself (decided 2026-12-06).
 - Settings file (`settings.ini`) shared with RecompLauncher's settings; logs; saves (memory card).
 
 ## Phase 4 - renderer
@@ -73,5 +88,4 @@ fail. A setting: off (59.19/60) or on (display rate). Adds about one game frame 
 
 ## Later / open
 - Widescreen (sprites parked off-screen, 320-wide culling, 40-column fix layer): per-scene patches.
-- What the mouse does beyond menus and the settings overlay.
 - Whether the CD-board support goes upstream to neogeorecomp.
