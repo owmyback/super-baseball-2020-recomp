@@ -64,7 +64,7 @@ index feeaf77..bdae6b1 100644
  }
  /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
 diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
-index 1ec5485..7577d8d 100644
+index 1ec5485..6f8949a 100644
 --- a/include/neogeorecomp/neogeo.h
 +++ b/include/neogeorecomp/neogeo.h
 @@ -11,6 +11,7 @@
@@ -75,7 +75,7 @@ index 1ec5485..7577d8d 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -65,6 +66,92 @@ enum {
+@@ -65,6 +66,96 @@ enum {
  int ng_main(int argc, char **argv, const ng_game_t *game,
              const ng_func_entry_t *funcs, size_t nfuncs);
  
@@ -97,6 +97,10 @@ index 1ec5485..7577d8d 100644
 +/* The console's region (0 Japan, 1 USA, 2 Europe; --country) while the game
 + * runs: the BIOS byte games read to pick their language. Neo Geo CD only. */
 +void ng_set_country(int country);
++
++/* Called each frame with the input about to be used (window or --input
++ * script), which it may change: test players, recorded input. */
++void ng_set_input_hook(void (*fn)(long frame, ng_input_t *in, void *user), void *user);
 +
 +/* A Neo Geo CD disc, read by the game's own code (CHD, CUE/BIN...): the
 + * toolkit only needs files from the data track and audio frames. */
@@ -351,10 +355,10 @@ index be9267b..bd63c7e 100644
  }
 diff --git a/src/cdbios.c b/src/cdbios.c
 new file mode 100644
-index 0000000..a5f7017
+index 0000000..a4eeb36
 --- /dev/null
 +++ b/src/cdbios.c
-@@ -0,0 +1,445 @@
+@@ -0,0 +1,486 @@
 +/*
 + * cdbios.c — a high-level Neo Geo CD system ROM.
 + *
@@ -376,7 +380,8 @@ index 0000000..a5f7017
 + *   - PLAYER_START ($128), called from SYSTEM_IO when Start is pressed by a
 + *     player who is not in the game. Home systems have no credits.
 + *   - a stand-in ROM image at $C00000 whose jump table points at itself, for
-+ *     code that reads the system ROM (bit 7 of $C00400 = 0: a home system).
++ *     code that reads the system ROM (bit 7 of $C00400 = 0: a home system),
++ *     with the ROM's math tables regenerated (math_tables());
 + *
 + * CD audio (cdda.c) is requested two ways, both checked by SYSTEM_IO:
 + *   - the Z80 driver leaves a command/track pair in its RAM, at $FEF8 when
@@ -390,6 +395,7 @@ index 0000000..a5f7017
 +#include "ng_internal.h"
 +#include <neogeorecomp/bus.h>
 +#include <neogeorecomp/cpu.h>
++#include <math.h>
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
@@ -748,6 +754,44 @@ index 0000000..a5f7017
 +
 +/* ---- setup ---- */
 +
++/* Tables games read straight from the system ROM: 2020 Super Baseball steers
++ * the ball, the fielders and its CPU players with them, and with $FF there
++ * instead its pitches never reach the plate. Their contents are mathematics,
++ * computed here; the formats are what the game's code makes of them (its
++ * routines at $BBE6, $BD66, $BE2C and $BF80):
++ *   $C02000  angle: 64 x 64 bytes; [dy * 64 + dx] is the angle of (dx, dy) in
++ *            the first quadrant, 256 to a circle (0-64)
++ *   $C03000  distance: 64 x 64 bytes; [dy * 64 + dx] = sqrt(dx^2 + dy^2)
++ *   $C04000  sine: 256 words, |sin(i * 2 pi / 256)| as a 16-bit fraction;
++ *            1.0 doesn't fit and is stored as 1, which the code tests for
++ *   $C04200  random: 256 bytes. The real ROM's are not known (nor needed: any
++ *            even spread will do); here 0-255 in a fixed shuffled order.
++ * Rounding is to the nearest; the real ROM may truncate in places, which
++ * would move a ball by a fraction of a pixel. */
++static void math_tables(uint8_t *rom, size_t size) {
++    if (size < 0x4300) return;
++    for (int dy = 0; dy < 64; dy++)
++        for (int dx = 0; dx < 64; dx++) {
++            double a = (dx || dy) ? atan2((double)dy, (double)dx) * 128.0 / 3.14159265358979323846 : 0.0;
++            rom[0x2000 + dy * 64 + dx] = (uint8_t)lround(a);
++            rom[0x3000 + dy * 64 + dx] = (uint8_t)lround(sqrt((double)(dx * dx + dy * dy)));
++        }
++    for (int i = 0; i < 256; i++) {
++        long v = lround(fabs(sin(i * 3.14159265358979323846 / 128.0)) * 65536.0);
++        if (v >= 65536) v = 1;
++        rom[0x4000 + i * 2] = (uint8_t)(v >> 8);
++        rom[0x4001 + i * 2] = (uint8_t)v;
++    }
++    uint8_t *r = rom + 0x4200;
++    for (int i = 0; i < 256; i++) r[i] = (uint8_t)i;
++    uint32_t seed = 0x2020;
++    for (int i = 255; i > 0; i--) {
++        seed = seed * 1103515245u + 12345u;
++        int j = (int)((seed >> 16) % (uint32_t)(i + 1));
++        uint8_t t = r[i]; r[i] = r[j]; r[j] = t;
++    }
++}
++
 +void cdbios_build_rom(uint8_t *rom, size_t size) {
 +    memset(rom, 0xFF, size);
 +    rom[0x400] = 0x00;                            /* bit 7 clear: a home system */
@@ -758,6 +802,7 @@ index 0000000..a5f7017
 +        rom[off + 2] = (uint8_t)(a >> 24); rom[off + 3] = (uint8_t)(a >> 16);
 +        rom[off + 4] = (uint8_t)(a >> 8); rom[off + 5] = (uint8_t)a;
 +    }
++    math_tables(rom, size);
 +}
 +
 +void ng_set_country(int country) {
@@ -1242,7 +1287,7 @@ index adf6bfd..7528760 100644
          break;
      case 0xE: break;   /* TIMERSTOP only matters on PAL boards */
 diff --git a/src/neogeo.c b/src/neogeo.c
-index 3d16236..575b89e 100644
+index 3d16236..d5df4e4 100644
 --- a/src/neogeo.c
 +++ b/src/neogeo.c
 @@ -25,7 +25,8 @@ static uint32_t s_fb[NG_SCREEN_W * NG_SCREEN_H];
@@ -1318,7 +1363,7 @@ index 3d16236..575b89e 100644
      ng_cycles = 0;
      ng_frame_start = 0;
      bus_reset();
-@@ -193,8 +215,67 @@ static void power_on(void) {
+@@ -193,8 +215,75 @@ static void power_on(void) {
      video_set_fix_bios(1);
      audio_select_bios_rom(1);
      audio_reset();
@@ -1331,6 +1376,13 @@ index 3d16236..575b89e 100644
 +static int s_effects_volume = 100;
 +static void (*s_observer)(long, const uint32_t *, void *);
 +static void *s_observer_user;
++static void (*s_input_hook)(long, ng_input_t *, void *);
++static void *s_input_hook_user;
++
++void ng_set_input_hook(void (*fn)(long, ng_input_t *, void *), void *user) {
++    s_input_hook = fn;
++    s_input_hook_user = user;
++}
 +
 +void ng_set_frame_observer(void (*fn)(long, const uint32_t *, void *), void *user) {
 +    s_observer = fn;
@@ -1358,6 +1410,7 @@ index 3d16236..575b89e 100644
 +        memset(&in, 0, sizeof(in));
 +        if (!platform_frame(frame == 0 ? NULL : s_fb, &in)) break;
 +        script_input(frame, &in);
++        if (s_input_hook) s_input_hook(frame, &in, s_input_hook_user);
 +        io_set_inputs(&in);
 +        run_frame();
 +        if (s_observer) s_observer(frame, s_fb, s_observer_user);
@@ -1388,7 +1441,7 @@ index 3d16236..575b89e 100644
  }
  
  int ng_main(int argc, char **argv, const ng_game_t *game,
-@@ -230,7 +311,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -230,7 +319,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
          vroms[nv] = v;
      }
  
@@ -1397,7 +1450,7 @@ index 3d16236..575b89e 100644
      bus_init(&board);
      io_reset(1);
      video_load(crom, game->crom_size, srom, srom_sz, sfix, lo);
-@@ -238,37 +319,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -238,37 +327,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
      audio_init(m1, m1_sz, sm1, vroms, vsizes, nv);
      exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
      exec_set_verify(o.verify);
