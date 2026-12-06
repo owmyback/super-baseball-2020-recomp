@@ -112,8 +112,11 @@ Done as follows:
   plugging; settings saved and other lines kept; the three filters, three shapes and integer
   scaling at 1920x1080; music and effects volume (0/0 is silent; music-only and effects-only add up
   to the full mix); `--verify` still 0 mismatches.
-- Not yet exercised: a memory card save from the game (it doesn't save in the first few minutes
-  of play); full screen on a real display; Windows (built in phase 7's CI).
+- Not yet exercised: full screen on a real display; Windows (built in phase 7's CI).
+- Memory card (checked 2026-12-06): *1P League* saves at every change of sides (`$3DE8` calls
+  `$C1B6`; one slot for 1P, one for VS 2P): 256 bytes packed at `$104586` with the season's
+  games-played and won/lost tables, both teams' money and player upgrades, and the game in
+  progress. With a save, *1P League* asks *Data load OK?*, and *Yes* resumes that half-inning.
 
 ## Phase 4 - renderer (done, 2026-12-06)
 - A frame renderer from the sprite list (SCB1-4, fix map, palettes), GPU-drawn, pixel-identical to
