@@ -15,7 +15,8 @@ Without it, from a terminal in this folder (or with the AppImage):
 
 Your settings, saves, screenshots and logs are in ~/.config/super-baseball-2020-recomp/ and
 ~/.local/share/super-baseball-2020-recomp/ (the build is in its build/ folder);
---data=DIR keeps them all in DIR instead. Esc opens the game's menu.
+--data=DIR keeps them all in DIR instead. Esc (or a pad's Guide button) opens the game's menu:
+How to Play there explains the controls with your own keys and buttons.
 
 This program is free software under the GNU General Public License, version 3 or later
 (LICENSE.txt), with no warranty. NOTICES.txt has the licences of the open-source parts it

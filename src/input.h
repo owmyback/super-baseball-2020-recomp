@@ -19,6 +19,8 @@ void        input_shutdown(void);
 
 const char *input_action_name(int act);
 void        input_binding_text(int player, int act, char *out, size_t n);
+/* The first key (pad = 0) or pad button (pad = 1) bound to the action, by its name: "Z", "Cross" */
+void        input_button_text(int player, int act, int pad, char *out, size_t n);
 int         input_bind(int player, int act, const char *token);   /* adds; 0 = ok, 1 = was there */
 void        input_clear(int player, int act);
 void        input_defaults(int player);

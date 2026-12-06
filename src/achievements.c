@@ -31,6 +31,7 @@
 #define BATTER     0x1043A0u
 #define MODE       0x1080A2u
 #define PLAY       0x10809Bu
+#define BALL_STATE 0x10809Au           /* bit 7: the ball was hit into play */
 #define BASES      0x1080B2u
 #define LEAGUE     0x105BD9u
 #define LEAGUE_ME  0x105BDBu
@@ -289,9 +290,16 @@ static void hook(uint32_t addr, void *user) {
         if (ret_addr() == 0x460E && (CPU.d[0] & 0xFFFF) == 0x1000)
             feed(AE_JUMP_CATCH, fielding(), was_going_out(), 0, 0, 0);
         break;
-    case H_BAT_MONEY:                 /* D0 the batters' reward: $200 for a stolen base */
-        if (ret_addr() == 0x7996 && (CPU.d[0] & 0xFFFF) == 0x200) feed(AE_STEAL, batting(), 0, 0, 0, 0);
+    case H_BAT_MONEY: {               /* D0 the batters' reward, from $7990 for a runner safe at a base */
+        /* A runner (not the batter) safe at the next base with the ball not hit is a stolen base:
+         * $200 when he goes on the pitch; when he breaks early and the pitcher throws there
+         * instead, the reward for the base ($300 second, $500 third, $800 home) */
+        unsigned money = CPU.d[0] & 0xFFFF;
+        if (ret_addr() == 0x7996 && money &&
+            (money == 0x200 || (!(rd8(BALL_STATE) & 0x80) && CPU.a[4] != rd32(BATTER))))
+            feed(AE_STEAL, batting(), 0, 0, 0, 0);
         break;
+    }
     case H_GAME_OVER: {               /* the season's losses: a league loss stays in the table; a World
                                          Series loss is game over, and the next game starts a new season */
         int me = rd8(LEAGUE_ME) % 6;

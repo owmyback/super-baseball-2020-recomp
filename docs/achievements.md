@@ -63,7 +63,7 @@ RAM, and turns both into events for the rules in `src/ach_logic.c` (pure C, test
 | At-bat result in D0 (1 K, 2 out, 3-5 single-triple, 6 HR, 7 HBP, 8 walk) | `$A9D6` (unless the batter has one), `$A9FC`; from `$79CE` (the batter-runner reached a base) a 6 is an inside-the-park HR |
 | Runs in D0 | `$EFA8`; from `$49B2`, a home run through the zone |
 | Fielders' reward in D0 | `$E7C2`; from `$4608` a catch: $800, $1000 jumping (`$1080A7` bit 6), $1500 diving (bit 7) |
-| Batters' reward in D0 | `$E7D8`; from `$7990`, $200 is a stolen base |
+| Batters' reward in D0 | `$E7D8`; from `$7990` a runner safe at a base: the batter from `$7910` ($300 first, $500 second, $800 third, $3000 home) once the ball is hit (`$10809A` bit 7); another runner $200 when he steals on the pitch, or from `$7918` ($300 second, $500 third, $800 home) when `$1080A6` bit 6 is set: the ball was hit, or the pitcher threw to the base he ran for (`$C9B4`). A stolen base: a runner, not the batter, safe while the ball isn't hit |
 | Upgrade bought (A4+$7E: 0-2 armor, 3 robot) | `$1764A`, after the money is taken; `$106D23` the buyer |
 | Pennant | `$18F28` (first in the league's ranking) |
 | Game over | `$106A`, the main state the game sets when it ends |

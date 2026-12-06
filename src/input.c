@@ -314,6 +314,25 @@ void input_binding_text(int p, int a, char *out, size_t n) {
     if (!out[0]) snprintf(out, n, "-");
 }
 
+void input_button_text(int p, int a, int pad, char *out, size_t n) {
+    SDL_GamepadType type = s_pad[p] ? SDL_GetGamepadType(s_pad[p]) : s_last_type;
+    const bind_t *pick = NULL;
+    for (int pass = 0; pass < 2 && !pick; pass++)        /* the kind asked for, else any */
+        for (int i = 0; i < s_nbind[p][a] && !pick; i++) {
+            const bind_t *b = &s_bind[p][a][i];
+            if (pass || (b->kind == B_KEY) == !pad) pick = b;
+        }
+    if (!pick) { snprintf(out, n, "(none)"); return; }
+    if (pick->kind == B_KEY) {
+        const char *k = SDL_GetKeyName(SDL_GetKeyFromScancode((SDL_Scancode)pick->code, SDL_KMOD_NONE, false));
+        snprintf(out, n, "%s", k && *k ? k : SDL_GetScancodeName((SDL_Scancode)pick->code));
+    } else if (pick->kind == B_BUTTON) {
+        snprintf(out, n, "%s", button_name(type, (SDL_GamepadButton)pick->code));
+    } else {
+        snprintf(out, n, "%s", axis_name(type, (SDL_GamepadAxis)pick->code, pick->dir));
+    }
+}
+
 int input_capture(const SDL_Event *e, char *token, size_t n) {
     switch (e->type) {
     case SDL_EVENT_KEY_DOWN:

@@ -12,8 +12,9 @@ Without it: drop your disc image on super-baseball-2020-recomp.exe the first tim
 that, start super-baseball-2020-recomp.exe. From a terminal, --help lists the options.
 
 Your settings, saves, screenshots and logs are in %LOCALAPPDATA%\super-baseball-2020-recomp
-(the build is in its build folder); --data=DIR keeps them all in DIR instead. Esc opens the
-game's menu.
+(the build is in its build folder); --data=DIR keeps them all in DIR instead. Esc (or a pad's
+Guide button) opens the game's menu: How to Play there explains the controls with your own keys
+and buttons.
 
 Keep the bundle folder beside the program: it holds the compiler and the game's runtime.
 This program is free software under the GNU General Public License, version 3 or later

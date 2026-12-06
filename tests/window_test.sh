@@ -4,7 +4,9 @@
 #   tests/window_test.sh BUILD_DIR DISC_IMAGE
 # Starts a game with the pad, takes a screenshot (F12), lowers the music in
 # the menu with the keys, binds R1 to A with the pad, turns achievement
-# pop-ups off, and quits from the menu.
+# pop-ups off, and quits from the menu (the moves follow the main menu's
+# rows: Resume, How to Play, Display, Sound, Controls 1 and 2, Achievements,
+# Language, Quit Game).
 # Then 12 seconds as if on a 240 Hz display: in-between frames, four presents
 # a game frame, each a quarter of the way further.
 set -eu
@@ -16,7 +18,7 @@ mkdir -p "$dir/user"
 printf '# kept as is\nlauncher_key = keep me\n' > "$dir/user/settings.ini"
 
 events="900:pad:start,960:key:F12"
-events="$events,1000:key:Escape,1010:key:Down,1015:key:Down,1020:key:Return,1030:key:Left,1040:key:Escape"
+events="$events,1000:key:Escape,1010:key:Down,1013:key:Down,1016:key:Down,1020:key:Return,1030:key:Left,1040:key:Escape"
 events="$events,1050:pad:dpdown,1060:pad:a,1070:pad:dpdown,1075:pad:dpdown,1080:pad:dpdown,1085:pad:dpdown"
 events="$events,1100:pad:a,1110:pad:rightshoulder,1130:pad:b,1134:key:Down,1136:key:Down,1138:key:Return,1140:key:Return"
 events="$events,1142:key:Escape,1144:key:Down,1146:key:Down,1150:key:Return"
