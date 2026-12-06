@@ -64,7 +64,7 @@ index feeaf77..bdae6b1 100644
  }
  /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
 diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
-index 1ec5485..2f9aa05 100644
+index 1ec5485..7577d8d 100644
 --- a/include/neogeorecomp/neogeo.h
 +++ b/include/neogeorecomp/neogeo.h
 @@ -11,6 +11,7 @@
@@ -75,7 +75,7 @@ index 1ec5485..2f9aa05 100644
  
  #ifdef __cplusplus
  extern "C" {
-@@ -65,6 +66,88 @@ enum {
+@@ -65,6 +66,92 @@ enum {
  int ng_main(int argc, char **argv, const ng_game_t *game,
              const ng_func_entry_t *funcs, size_t nfuncs);
  
@@ -93,6 +93,10 @@ index 1ec5485..2f9aa05 100644
 +
 +/* Percent of each source's own level: music is CD audio, effects the YM2610. */
 +void ng_set_volume(int music, int effects);
++
++/* The console's region (0 Japan, 1 USA, 2 Europe; --country) while the game
++ * runs: the BIOS byte games read to pick their language. Neo Geo CD only. */
++void ng_set_country(int country);
 +
 +/* A Neo Geo CD disc, read by the game's own code (CHD, CUE/BIN...): the
 + * toolkit only needs files from the data track and audio frames. */
@@ -347,10 +351,10 @@ index be9267b..bd63c7e 100644
  }
 diff --git a/src/cdbios.c b/src/cdbios.c
 new file mode 100644
-index 0000000..4346ed2
+index 0000000..a5f7017
 --- /dev/null
 +++ b/src/cdbios.c
-@@ -0,0 +1,439 @@
+@@ -0,0 +1,445 @@
 +/*
 + * cdbios.c — a high-level Neo Geo CD system ROM.
 + *
@@ -754,6 +758,12 @@ index 0000000..4346ed2
 +        rom[off + 2] = (uint8_t)(a >> 24); rom[off + 3] = (uint8_t)(a >> 16);
 +        rom[off + 4] = (uint8_t)(a >> 8); rom[off + 5] = (uint8_t)a;
 +    }
++}
++
++void ng_set_country(int country) {
++    if (country < 0 || country > 2) return;
++    s_country = country;
++    ng_w8(BIOS_COUNTRY_CODE, (uint8_t)country);  /* the soft DIPs stay: home systems don't use them */
 +}
 +
 +int cdbios_install(int country, const char *card_path) {

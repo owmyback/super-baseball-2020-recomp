@@ -27,7 +27,7 @@ static float s_left_arrow[24], s_arrow_w;      /* where each row's "<" is */
 enum {
     I_RESUME = 1, I_DISPLAY, I_SOUND, I_CTRL1, I_CTRL2, I_QUIT, I_BACK,
     I_WINDOW, I_SHAPE, I_FILTER, I_INTEGER, I_PACING, I_VSYNC, I_MUSIC, I_EFFECTS, I_DEFAULTS,
-    I_RESOLUTION, I_SHRINK, I_MOTION,
+    I_RESOLUTION, I_SHRINK, I_MOTION, I_LANGUAGE,
     I_BIND0 = 100
 };
 
@@ -50,6 +50,9 @@ static void build(void) {
         add(K_PAGE, I_SOUND, "Sound", "Music and effects volume.");
         add(K_PAGE, I_CTRL1, "Controls: Player 1", "Keys and pad buttons for player 1.");
         add(K_PAGE, I_CTRL2, "Controls: Player 2", "Pad buttons for player 2 (the second pad).");
+        snprintf(add(K_CHOICE, I_LANGUAGE, "Language",
+                     "The game's own text: English, as on overseas consoles, or the original Japanese. From the next screen.")->value,
+                 160, "%s", c->language == LANG_JAPANESE ? "Japanese" : "English");
         add(K_ACTION, I_QUIT, "Quit Game", "Saves the settings and the memory card, and quits.");
         break;
     case P_DISPLAY:
@@ -167,6 +170,10 @@ static void change(int dir) {
     case I_RESOLUTION: c->resolution = (c->resolution + step + RES_COUNT) % RES_COUNT; break;
     case I_SHRINK: c->shrink = (c->shrink + step + SHRINK_COUNT) % SHRINK_COUNT; break;
     case I_MOTION: c->motion = (c->motion + step + MOTION_COUNT) % MOTION_COUNT; break;
+    case I_LANGUAGE:
+        c->language = (c->language + step + LANG_COUNT) % LANG_COUNT;
+        ng_set_country(window_language_country(c->language));   /* the game reads it as it draws text */
+        break;
     case I_INTEGER: c->integer = !c->integer; break;
     case I_PACING: c->pacing = (c->pacing + step + PACE_COUNT) % PACE_COUNT; break;
     case I_VSYNC: c->sync = (c->sync + step + SYNC_COUNT) % SYNC_COUNT; break;

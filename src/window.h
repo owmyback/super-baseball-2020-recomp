@@ -8,17 +8,23 @@ enum { FILTER_SHARP, FILTER_SMOOTH, FILTER_PIXELS, FILTER_CRT, FILTER_EDGES, FIL
 enum { RES_AUTO, RES_ORIGINAL, RES_2X, RES_3X, RES_4X, RES_COUNT };
 enum { SHRINK_SMOOTH, SHRINK_ORIGINAL, SHRINK_COUNT };
 enum { MOTION_SMOOTH, MOTION_OFF, MOTION_COUNT };
+/* The game has both: English is what it shows on a console of another region. */
+enum { LANG_ENGLISH, LANG_JAPANESE, LANG_COUNT };
 enum { PACE_ORIGINAL, PACE_DISPLAY, PACE_COUNT };
 enum { SYNC_VSYNC, SYNC_VRR, SYNC_OFF, SYNC_COUNT };
 
 typedef struct {
     int fullscreen, aspect, filter, integer, pacing, sync;
     int resolution, shrink, motion;
+    int language;                       /* LANG_*: settings.ini language = english | japanese */
     int music, effects;                 /* percent */
 } video_config_t;
 
 const ng_window_t *window_get(void);
 video_config_t    *window_config(void);
+/* The console region for a language: Europe for English (no USA-only credit
+ * code, the original copyright line), Japan for Japanese. */
+int                window_language_country(int language);
 void               window_apply(void);  /* after changing window_config(): takes effect, saved */
 void               window_quit(void);   /* from the menu */
 void               window_toast(const char *msg);

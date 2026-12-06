@@ -81,6 +81,7 @@ static const char *const k_filter[] = { "sharp", "smooth", "pixels", "crt", "edg
 static const char *const k_resolution[] = { "auto", "original", "2x", "3x", "4x" };
 static const char *const k_shrink[] = { "smooth", "original" };
 static const char *const k_motion[] = { "smooth", "off" };
+static const char *const k_language[] = { "english", "japanese" };
 static const char *const k_pacing[] = { "original", "display" };
 static const char *const k_sync[] = { "vsync", "vrr", "off" };
 
@@ -96,6 +97,7 @@ static void load_config(void) {
     s_cfg.resolution = pick(settings_get("resolution", NULL), k_resolution, RES_COUNT, RES_AUTO);
     s_cfg.shrink = pick(settings_get("shrink", NULL), k_shrink, SHRINK_COUNT, SHRINK_SMOOTH);
     s_cfg.motion = pick(settings_get("motion", NULL), k_motion, MOTION_COUNT, MOTION_SMOOTH);
+    s_cfg.language = pick(settings_get("language", NULL), k_language, LANG_COUNT, LANG_ENGLISH);
     s_cfg.integer = settings_get_int("integer_scale", 0, 0, 1);
     s_cfg.pacing = pick(settings_get("pacing", NULL), k_pacing, PACE_COUNT, PACE_ORIGINAL);
     s_cfg.sync = pick(settings_get("sync", NULL), k_sync, SYNC_COUNT, SYNC_VSYNC);
@@ -110,6 +112,7 @@ static void save_config(void) {
     settings_set("resolution", k_resolution[s_cfg.resolution]);
     settings_set("shrink", k_shrink[s_cfg.shrink]);
     settings_set("motion", k_motion[s_cfg.motion]);
+    settings_set("language", k_language[s_cfg.language]);
     settings_set_int("integer_scale", s_cfg.integer);
     settings_set("pacing", k_pacing[s_cfg.pacing]);
     settings_set("sync", k_sync[s_cfg.sync]);
@@ -119,6 +122,7 @@ static void save_config(void) {
 }
 
 video_config_t *window_config(void) { return &s_cfg; }
+int window_language_country(int language) { return language == LANG_JAPANESE ? 0 : 2; }
 double window_refresh_hz(void) { return s_refresh_hz; }
 
 int window_motion_active(void) {

@@ -23,8 +23,8 @@ high-level BIOS (`patches/`): attract mode, menus and games, with all of its sou
 effects and voices, and the CD-audio music streamed from your disc image). No system files are
 needed. Every recompiled block checks out against the interpreter (`--verify`, 0 mismatches, equal
 cycle counts). It plays in an SDL3 window of any size or full screen, with Xbox, PlayStation and
-Switch pads (two players) or the keyboard, remappable, and a menu for the display, sound and
-controls. The picture is drawn by our own frame renderer at up to 4x, so shrunk sprites (distant
+Switch pads (two players) or the keyboard, remappable, and a menu for the display, sound,
+controls and language (the game's own English text, or Japanese). The picture is drawn by our own frame renderer at up to 4x, so shrunk sprites (distant
 players) keep their detail; it matches the console's picture line for line at 1x. On a 120, 144
 or 240 Hz display it draws in-between frames, moving each object part of the way to its next
 place. Next: achievements (phase 6).
@@ -54,11 +54,19 @@ from it at run time; a build refuses a disc whose program is not the one it was 
 | Menu | Esc | Guide (Xbox, PS, Home), or Back + Start together |
 
 The first pad is player 1, the second player 2; pads can come and go. In the menu (it pauses the
-game): display (window or full screen; picture shape 4:3 / square pixels / stretch; resolution;
+game): language, display (window or full screen; picture shape 4:3 / square pixels / stretch; resolution;
 shrunk sprites; filter; integer scaling; motion; speed; sync), sound (music and effects volume) and
 controls (up to four keys or buttons per control and player). Prompts name the buttons as your pad does. The
 mouse works in the menu, and opens it with a right click or the button that shows when it moves; the
 game itself doesn't use it. F11 or Alt+Enter switches to full screen, F12 saves a screenshot.
+
+Language: *English* (default) or *Japanese*. The game has both: it picks its language from the
+console's region, and shows English on overseas consoles (menus, team and player names, the
+score panel, which also gets an elapsed-time clock). English runs it as a European console, which
+changes nothing else on a home system: the arcade operator settings that differ by region (play
+time, outs per credit) are only read on an arcade board. It changes live, from the next screen
+the game draws. `--country 0|1|2` (Japan, USA, Europe) overrides it; `--headless` runs are
+Japanese unless given one.
 
 Resolution: *Auto* (default) draws the picture at 2x-4x, as tall as it is on screen or the next
 step up (4x from 900 lines); *2x*-*4x* fix it; *Original* shows the console's own 320x224 picture,

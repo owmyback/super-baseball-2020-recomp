@@ -187,6 +187,15 @@ Done as follows:
   are known), in-betweens for *Original* (the console's own picture) and *Smooth edges*, and with
   *Variable refresh* (there the display already follows the game's 59.19 Hz).
 
+## Between 5 and 6 - English text
+The Japanese disc already holds the game's English text (its overseas arcade release): the game
+tests the BIOS region byte ($10FD83) wherever it draws text, and shows English on a USA or
+European console. Its only other region-dependent code is arcade-only (play time and outs per
+credit, gated by the MVS flag; the clock counts up on a home system and ended nothing in 11
+minutes of play) or USA-only (credit handling), so English runs as Europe. A *Language* setting
+(main menu; `language = english|japanese`, English by default) passes the region at start and
+switches it live through `ng_set_country()` (toolkit patch); the next screen drawn uses it.
+
 ## Phase 6 - achievements
 - Map the game's RAM: teams, score, innings, outs, batting/pitching events, game modes, money.
 - Our own achievement set (titles, descriptions, conditions), checked once per game frame.

@@ -17,7 +17,7 @@ printf '# kept as is\nlauncher_key = keep me\n' > "$dir/user/settings.ini"
 events="900:pad:start,960:key:F12"
 events="$events,1000:key:Escape,1010:key:Down,1015:key:Down,1020:key:Return,1030:key:Left,1040:key:Escape"
 events="$events,1050:pad:dpdown,1060:pad:a,1070:pad:dpdown,1075:pad:dpdown,1080:pad:dpdown,1085:pad:dpdown"
-events="$events,1100:pad:a,1110:pad:rightshoulder,1130:pad:b,1140:key:Down,1145:key:Down,1150:key:Return"
+events="$events,1100:pad:a,1110:pad:rightshoulder,1130:pad:b,1140:key:Down,1142:key:Down,1145:key:Down,1150:key:Return"
 
 SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
 SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x054c/0x0ce6 \
@@ -30,6 +30,7 @@ check() { if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; fail=1; fi; }
 ini=$dir/user/settings.ini
 check "settings.ini keeps other lines" "grep -q '^# kept as is' '$ini' && grep -q '^launcher_key = keep me' '$ini'"
 check "music volume 90" "grep -q '^music_volume = 90' '$ini'"
+check "English by default" "grep -q '^language = english' '$ini' && grep -q 'country 2' '$dir/out.txt'"
 check "R1 bound to A" "grep -q '^p1_a = key:Z, pad:a, pad:rightshoulder' '$ini'"
 check "a screenshot" "ls '$dir/user/screenshots/'*.png >/dev/null 2>&1"
 check "the log" "grep -q '^\[window\]' '$dir/user/logs/sb2020.log'"

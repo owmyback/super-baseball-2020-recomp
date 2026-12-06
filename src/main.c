@@ -83,7 +83,7 @@ static int run(int argc, char **argv) {
 int main(int argc, char **argv) {
     /* --user-dir is ours; the rest goes to the runtime */
     const char *user_dir = NULL;
-    char **args = (char **)calloc((size_t)argc + 8, sizeof(char *));
+    char **args = (char **)calloc((size_t)argc + 12, sizeof(char *));
     int n = 0;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--user-dir") && i + 1 < argc) { user_dir = argv[++i]; continue; }
@@ -131,6 +131,15 @@ int main(int argc, char **argv) {
         args[n++] = (char *)"--disc";
         args[n++] = disc;
         from_settings = 1;
+    }
+    if (!has(n, args, "--country")) {          /* the language setting (the menu changes it live) */
+        static char country[4];
+        int lang = settings_get("language", NULL) && !strcmp(settings_get("language", NULL), "japanese");
+        snprintf(country, sizeof(country), "%d", lang ? 0 : 2);
+        fprintf(stderr, "[main] %s text: console region %s (country %s)\n", lang ? "Japanese" : "English",
+                lang ? "Japan" : "Europe", country);
+        args[n++] = (char *)"--country";
+        args[n++] = country;
     }
     if (!has(n, args, "--memcard")) {
         static char card[1200];
