@@ -19,9 +19,18 @@ typedef struct {
     int crt;                    /* scanlines (each game line's rows lit like a beam), soft edges */
 } render_opts_t;
 
+/* A sprite's place in game pixels, for in-between frames (motion.c): x of
+ * its left edge and y of its top as the LSPC counts them (0-511, wrapping),
+ * its width (shrink + 1: 1-16) and its height step (vertical shrink + 1:
+ * 1-256). Whole numbers that agree with VRAM draw exactly as without. */
+typedef struct { float x, y, w, h; } render_geom_t;
+
 void render_init(int threads);          /* 0: as many as there are cores, up to 8 */
 /* out: (320 * scale) x (224 * scale) ARGB pixels, `pitch` pixels apart */
 void render_frame(const ng_video_frame_t *f, const render_opts_t *o, uint32_t *out, int pitch);
+/* The same with each sprite n placed at geom[n] instead (381 of them). */
+void render_frame_geom(const ng_video_frame_t *f, const render_geom_t *geom, const render_opts_t *o,
+                       uint32_t *out, int pitch);
 /* Game lines first .. first + count - 1 only, on this thread; `out` is still row 0. */
 void render_lines(const ng_video_frame_t *f, int first, int count, const render_opts_t *o, uint32_t *out, int pitch);
 /* The console's own picture (the scanline renderer's 320x224 `fb`) at o->scale, as

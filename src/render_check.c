@@ -15,15 +15,22 @@
  * --render-bench SCALE: times render_frame at SCALE (true shrink).
  * --render-shot FRAME:FILE: that frame at 4x, original and true shrink,
  * as FILE-original.png and FILE-true.png.
+ * Motion (motion.c): an in-between frame at alpha 0 must be the previous
+ * frame exactly (1x original shrink, 2x true shrink); how many chains
+ * move, stay or snap is counted. --motion-shot FRAME:FILE writes the
+ * in-betweens from the frame before FRAME to FRAME at 4x (alpha 0, 0.25,
+ * 0.5, 0.75) as FILE-0.png .. FILE-3.png.
  */
 #include "render_check.h"
 #include "render.h"
+#include "motion.h"
 #include <SDL3/SDL.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
-static long s_shot_frame = -1;
+static long s_shot_frame = -1, s_motion_shot_frame = -1, s_motion_checked, s_motion_bad;
+static const char *s_motion_shot_file;
 static const char *s_shot_file;
 static long s_frames, s_bad_frames, s_bad_pixels, s_first_bad = -1, s_torn;
 static long s_shrunk_frames, s_shrunk_max, s_shrunk_max_frame = -1;
@@ -111,6 +118,30 @@ static void observe(long frame, const uint32_t *fb, void *user) {
         snprintf(p, sizeof(p), "%s-crt.png", s_shot_file);
         save(p, big, 1280, 896);
     }
+    motion_push(f);
+    if (motion_ready()) {
+        static render_geom_t geom[381];
+        static uint32_t a[640 * 448], b[640 * 448];
+        const ng_video_frame_t *prev = motion_frame(0.0f, geom);
+        for (int m = 0; m < 2; m++) {
+            render_opts_t o = { m + 1, m ? RENDER_SHRINK_TRUE : RENDER_SHRINK_ORIGINAL, 0 };
+            render_frame(prev, &o, a, 320 * o.scale);
+            render_frame_geom(prev, geom, &o, b, 320 * o.scale);
+            s_motion_checked++;
+            if (memcmp(a, b, (size_t)320 * 224 * o.scale * o.scale * 4)) s_motion_bad++;
+        }
+        if (frame == s_motion_shot_frame) {
+            static uint32_t big[1280 * 896];
+            for (int i = 0; i < 4; i++) {
+                const ng_video_frame_t *v = motion_frame(i * 0.25f, geom);
+                render_opts_t o = { 4, RENDER_SHRINK_TRUE, 0 };
+                render_frame_geom(v, geom, &o, big, 1280);
+                char p[1200];
+                snprintf(p, sizeof(p), "%s-%d.png", s_motion_shot_file, i);
+                save(p, big, 1280, 896);
+            }
+        }
+    }
     int shrunk = count_shrunk(f);
     if (shrunk) s_shrunk_frames++;
     if (shrunk > s_shrunk_max) { s_shrunk_max = shrunk; s_shrunk_max_frame = frame; }
@@ -161,6 +192,9 @@ int render_check_args(int *argc, char **argv) {
         if (!strcmp(argv[i], "--render-check")) { on = 1; continue; }
         if (!strcmp(argv[i], "--render-check-dump") && i + 1 < *argc) { on = 1; s_dump_dir = argv[++i]; continue; }
         if (!strcmp(argv[i], "--render-bench") && i + 1 < *argc) { on = 1; s_bench_scale = atoi(argv[++i]); continue; }
+        if (!strcmp(argv[i], "--motion-shot") && i + 1 < *argc && strchr(argv[i + 1], ':')) {
+            on = 1; s_motion_shot_frame = atol(argv[++i]); s_motion_shot_file = strchr(argv[i], ':') + 1; continue;
+        }
         if (!strcmp(argv[i], "--render-shot") && i + 1 < *argc && strchr(argv[i + 1], ':')) {
             on = 1; s_shot_frame = atol(argv[++i]); s_shot_file = strchr(argv[i], ':') + 1; continue;
         }
@@ -199,5 +233,11 @@ int render_check_report(void) {
     fprintf(stderr, "[render] at 3x: original shrink %ld of %ld frames are the 1x frame in blocks; "
                     "true shrink, without shrunk sprites, %ld of %ld\n",
             s_scaled_checked[0] - s_scaled_bad[0], s_scaled_checked[0], s_scaled_checked[1] - s_scaled_bad[1], s_scaled_checked[1]);
-    return s_bad_frames || s_scaled_bad[0] || s_scaled_bad[1] ? 1 : 0;
+    motion_stats_t ms;
+    motion_stats(&ms);
+    fprintf(stderr, "[render] motion: %ld of %ld in-between frames at alpha 0 are the frame before; chains on screen: "
+                    "%ld moved, %ld still; not matched: %ld (moved too far) %ld (slot holds another shape) %ld (slot free)\n",
+            s_motion_checked - s_motion_bad, s_motion_checked, ms.moved, ms.still, ms.snapped_jump, ms.snapped_changed,
+            ms.snapped_gone);
+    return s_bad_frames || s_scaled_bad[0] || s_scaled_bad[1] || s_motion_bad ? 1 : 0;
 }

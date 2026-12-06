@@ -39,7 +39,7 @@ add_executable(sb2020_recomp src/recomp_main.c)
 target_link_libraries(sb2020_recomp PRIVATE m68krecomp_core sb2020_disclib)
 
 add_executable(sb2020 src/main.c src/window.c src/input.c src/menu.c src/settings.c src/log_file.c
-    src/render.c src/render_check.c)
+    src/render.c src/render_check.c src/motion.c)
 target_link_libraries(sb2020 PRIVATE neogeorecomp sb2020_disclib SDL3::SDL3)
 
 if(SB2020_DISC OR SB2020_GAME_DIR)

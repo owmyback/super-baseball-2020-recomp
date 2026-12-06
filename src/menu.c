@@ -27,7 +27,7 @@ static float s_left_arrow[24], s_arrow_w;      /* where each row's "<" is */
 enum {
     I_RESUME = 1, I_DISPLAY, I_SOUND, I_CTRL1, I_CTRL2, I_QUIT, I_BACK,
     I_WINDOW, I_SHAPE, I_FILTER, I_INTEGER, I_PACING, I_VSYNC, I_MUSIC, I_EFFECTS, I_DEFAULTS,
-    I_RESOLUTION, I_SHRINK,
+    I_RESOLUTION, I_SHRINK, I_MOTION,
     I_BIND0 = 100
 };
 
@@ -46,7 +46,7 @@ static void build(void) {
     switch (s_page) {
     case P_MAIN:
         add(K_ACTION, I_RESUME, "Resume", "Back to the game.");
-        add(K_PAGE, I_DISPLAY, "Display", "Window, picture shape and filter, speed.");
+        add(K_PAGE, I_DISPLAY, "Display", "Window, picture shape and filter, motion, speed.");
         add(K_PAGE, I_SOUND, "Sound", "Music and effects volume.");
         add(K_PAGE, I_CTRL1, "Controls: Player 1", "Keys and pad buttons for player 1.");
         add(K_PAGE, I_CTRL2, "Controls: Player 2", "Pad buttons for player 2 (the second pad).");
@@ -72,6 +72,11 @@ static void build(void) {
                  160, "%s", filter[c->filter]);
         snprintf(add(K_CHOICE, I_INTEGER, "Integer scaling", "Only whole-number sizes: perfectly even pixels, smaller picture.")->value,
                  160, "%s", c->integer ? "On" : "Off");
+        snprintf(add(K_CHOICE, I_MOTION, "Motion", window_motion_active() ?
+                     "In-between frames at your display's rate. The picture is one game frame (17 ms) later." :
+                     c->motion == MOTION_SMOOTH ? "Off here: needs Vsync, a 72 Hz+ display, and not Original or Smooth edges." :
+                     "Only the game's own 59.19 frames a second.")->value,
+                 160, "%s", c->motion == MOTION_SMOOTH ? "Smooth" : "Off");
         snprintf(add(K_CHOICE, I_PACING, "Speed", "Original keeps the Neo Geo's 59.19 Hz. Match display is 1.4% faster on 60 Hz screens, but smoother.")->value,
                  160, "%s", c->pacing ? "Match display" : "Original (59.19 Hz)");
         snprintf(add(K_CHOICE, I_VSYNC, "Sync", c->sync == SYNC_VRR ?
@@ -161,6 +166,7 @@ static void change(int dir) {
     case I_FILTER: c->filter = (c->filter + step + FILTER_COUNT) % FILTER_COUNT; break;
     case I_RESOLUTION: c->resolution = (c->resolution + step + RES_COUNT) % RES_COUNT; break;
     case I_SHRINK: c->shrink = (c->shrink + step + SHRINK_COUNT) % SHRINK_COUNT; break;
+    case I_MOTION: c->motion = (c->motion + step + MOTION_COUNT) % MOTION_COUNT; break;
     case I_INTEGER: c->integer = !c->integer; break;
     case I_PACING: c->pacing = (c->pacing + step + PACE_COUNT) % PACE_COUNT; break;
     case I_VSYNC: c->sync = (c->sync + step + SYNC_COUNT) % SYNC_COUNT; break;

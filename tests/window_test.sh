@@ -4,6 +4,8 @@
 #   tests/window_test.sh BUILD_DIR DISC_IMAGE
 # Starts a game with the pad, takes a screenshot (F12), lowers the music in
 # the menu with the keys, binds R1 to A with the pad, and quits from the menu.
+# Then 12 seconds as if on a 240 Hz display: in-between frames, four presents
+# a game frame, each a quarter of the way further.
 set -eu
 build=$1
 disc=$2
@@ -33,4 +35,20 @@ check "a screenshot" "ls '$dir/user/screenshots/'*.png >/dev/null 2>&1"
 check "the log" "grep -q '^\[window\]' '$dir/user/logs/sb2020.log'"
 check "quit from the menu" "grep -q 'quit from the menu' '$dir/out.txt'"
 [ $fail = 0 ] || { cat "$dir/out.txt"; exit 1; }
+
+shots=""
+for p in $(seq 2400 2440); do shots="$shots,$p:$dir/m$p.png"; done
+SDL_VIDEO_DRIVER=offscreen SDL_AUDIO_DRIVER=dummy \
+SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT=0x054c/0x0ce6 \
+SB2020_TEST_REFRESH=240 SB2020_PACE_LOG=1 SB2020_TEST_SHOTS=${shots#,} \
+    "$build/sb2020" --user-dir "$dir/user" --disc "$disc" --frames 700 >"$dir/motion.txt" 2>&1 || {
+    cat "$dir/motion.txt"; echo "FAIL: exit code (240 Hz)"; exit 1; }
+check "in-between frames on at 240 Hz" "grep -q 'in-between frames on' '$dir/motion.txt'"
+# each shot's in-between: 0-1, and a quarter (0.2-0.3) on from the one before (less 1 at a new frame);
+# not counting the first step, which reading the first shot back can make a refresh late
+check "in-betweens evenly spaced" "grep '^\[test\] shot' '$dir/motion.txt' | awk '{ a = \$NF; if (a < 0 || a > 1) bad++;
+    if (n++ > 1) { d = a - p; if (d < 0) d += 1; if (d < 0.2 || d > 0.3) bad++ } p = a } END { exit !(n == 41 && !bad) }'"
+check "240 presents and 59.2 frames a second" "awk '/^\[pace\]/ { if (\$2 < 58.6 || \$2 > 59.8 || \$4 < 237 || \$4 > 243) bad++; n++ }
+    END { exit !(n >= 1 && !bad) }' '$dir/motion.txt'"
+[ $fail = 0 ] || { cat "$dir/motion.txt"; exit 1; }
 echo "window test passed"

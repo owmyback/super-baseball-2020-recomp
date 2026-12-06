@@ -26,7 +26,11 @@
 #define FIRST_LINE 16
 #define MAX_BANDS 16
 
-typedef struct { int x, y, rows, zy, zx, n; } sprite_t;
+typedef struct {
+    int x, y, rows, zy, zx, n;       /* as in VRAM, chains resolved */
+    int moved;                       /* placed by render_geom_t instead: */
+    float xf, yf, wf, hf;
+} sprite_t;
 
 static struct {
     const ng_video_frame_t *f;
@@ -41,6 +45,9 @@ static struct {
     /* true shrink: source pixel for each output column of a strip w = zx + 1 wide */
     uint8_t colmap[16][16 * RENDER_MAX_SCALE];
     int colmap_scale;
+    /* a moved sprite: source pixel for each of w output columns, w = 1 .. 16 * scale */
+    uint8_t colmap_w[16 * RENDER_MAX_SCALE + 1][16 * RENDER_MAX_SCALE];
+    int colmap_w_ready;
 } s;
 
 static SDL_Thread *s_threads[8];
@@ -90,6 +97,76 @@ static void source_line(const sprite_t *sp, int sprite_line, float sub, int *til
 static void draw_fix_lines(const ng_video_frame_t *f, int g0, int g1);
 static void crt_lines(int g0, int g1);
 
+/* The same for a moved sprite: its height step is h (zy + 1, fractional) */
+static void source_line_f(const sprite_t *sp, int sprite_line, float sub, int *tile, int *row) {
+    if (s.shrink == RENDER_SHRINK_ORIGINAL) { source_line(sp, sprite_line, -1.0f, tile, row); return; }
+    int invert = sprite_line & 0x100;
+    float h = sp->hf;
+    float zf = (float)(sprite_line & 0xFF) + sub;
+    if (invert) zf = 256.0f - zf;
+    if (sp->rows > 0x20) {
+        zf = SDL_fmodf(zf, 2.0f * h);
+        if (zf >= h) { zf = 2.0f * h - zf; invert = !invert; }
+    }
+    int line = zf < h ? (int)(zf * 256.0f / h) : 255;
+    if (line > 255) line = 255;
+    if (line < 0) line = 0;
+    *tile = line >> 4; *row = line & 0x0F;
+    if (invert) { *row ^= 0x0F; *tile ^= 0x1F; }
+}
+
+/* One output row R of a moved sprite (anywhere on the row: fractional x, y, width). */
+static void draw_moved_row(const sprite_t *sp, int R) {
+    const ng_video_frame_t *f = s.f;
+    const uint16_t *vram = f->vram;
+    const int scale = s.scale, ow = W * scale, wrap = 512 * scale;
+    float t = ((float)R + 0.5f) / (float)scale + (float)FIRST_LINE - sp->yf;
+    t = SDL_fmodf(t, 512.0f);
+    if (t < 0) t += 512.0f;
+    int sprite_line = (int)t;
+    int rows = sp->rows > 0x20 ? 0x20 : sp->rows;
+    if (sprite_line >= rows * 16) return;
+    int tile, trow;
+    source_line_f(sp, sprite_line, t - (float)sprite_line, &tile, &trow);
+    uint32_t tm = (uint32_t)(sp->n << 6) | (uint32_t)(tile << 1);
+    uint16_t attr = vram[tm + 1];
+    uint32_t code = vram[tm] | (((uint32_t)attr << 12) & 0xF0000u);
+    if (attr & 0x0008) code = (code & ~7u) | (f->anim & 7);
+    else if (attr & 0x0004) code = (code & ~3u) | (f->anim & 3);
+    if (attr & 0x0002) trow ^= 0x0F;
+    const uint8_t *gfx = s.gfx.spr + ((size_t)(code & s.gfx.spr_mask) << 8) + (trow << 4);
+    const uint32_t *pal = f->pens + ((attr >> 8) << 4);
+    int hflip = attr & 1;
+    uint32_t *d = s.out + (size_t)R * s.pitch;
+    int X = (int)SDL_floorf(sp->xf * (float)scale + 0.5f);
+    X %= wrap;
+    if (X < 0) X += wrap;
+    if (s.shrink == RENDER_SHRINK_ORIGINAL) {
+        const uint8_t *zx = s.gfx.zoom_x + sp->zx * 16;
+        for (int i = 0; i < 16; i++) {
+            if (!zx[i]) continue;
+            int c = hflip ? gfx[15 - i] : gfx[i];
+            for (int k = 0; k < scale; k++, X++) {
+                if (X >= wrap) X -= wrap;
+                if (c && X < ow) d[X] = pal[c];
+            }
+        }
+        return;
+    }
+    int X1 = (int)SDL_floorf((sp->xf + sp->wf) * (float)scale + 0.5f);
+    int wcols = X1 - (int)SDL_floorf(sp->xf * (float)scale + 0.5f);
+    if (wcols < 1) return;
+    if (wcols > 16 * scale) wcols = 16 * scale;
+    const uint8_t *cm = s.colmap_w[wcols];
+    for (int c = 0; c < wcols; c++, X++) {
+        if (X >= wrap) X -= wrap;
+        if (X >= ow) continue;
+        int i = cm[c];
+        int v = hflip ? gfx[15 - i] : gfx[i];
+        if (v) d[X] = pal[v];
+    }
+}
+
 /* game lines g0 to g1 - 1 */
 static void draw_lines(int g0, int g1) {
     const int scale = s.scale, pitch = s.pitch;
@@ -113,6 +190,16 @@ static void draw_lines(int g0, int g1) {
             int offscreen = sp->x >= 0x140 && sp->x <= 0x1F0;
             for (int gl = g0; gl < g1; gl++) {
                 int scanline = gl + FIRST_LINE;
+                if (sp->moved) {
+                    /* counted at its nearest whole line; drawn row by row where it is */
+                    int counted = on_line(scanline, sp->y, sp->rows);
+                    if (counted && count[gl] >= 96) continue;
+                    if (counted) count[gl]++;
+                    else if (count[gl] >= 96) continue;
+                    if (offscreen) continue;
+                    for (int sub = 0; sub < scale; sub++) draw_moved_row(sp, gl * scale + sub);
+                    continue;
+                }
                 if (!on_line(scanline, sp->y, sp->rows)) continue;
                 if (count[gl] >= 96) continue;
                 count[gl]++;
@@ -312,7 +399,13 @@ static void make_colmap(int scale) {
     s.colmap_scale = scale;
 }
 
-static void prepare(const ng_video_frame_t *f, const render_opts_t *o, uint32_t *out, int pitch) {
+static void make_colmap_w(int scale) {
+    for (int w = 1; w <= 16 * scale; w++)
+        for (int c = 0; c < w; c++) s.colmap_w[w][c] = (uint8_t)(((2 * c + 1) * 16) / (2 * w));
+    s.colmap_w_ready = scale;
+}
+
+static void prepare(const ng_video_frame_t *f, const render_geom_t *geom, const render_opts_t *o, uint32_t *out, int pitch) {
     int scale = o->scale < 1 ? 1 : o->scale > RENDER_MAX_SCALE ? RENDER_MAX_SCALE : o->scale;
     s.f = f; s.scale = scale; s.shrink = o->shrink; s.crt = o->crt; s.out = out; s.pitch = pitch;
     ng_video_gfx(&s.gfx);
@@ -338,6 +431,18 @@ static void prepare(const ng_video_frame_t *f, const render_opts_t *o, uint32_t 
         if (rows == 0) continue;
         sprite_t *sp = &s.spr[s.nspr++];
         sp->x = x; sp->y = y; sp->rows = rows; sp->zy = zy; sp->zx = zx; sp->n = n;
+        sp->moved = 0;
+        if (geom) {
+            const render_geom_t *g = &geom[n];
+            if (g->x != (float)x || g->y != (float)y || g->w != (float)(zx + 1) || g->h != (float)(zy + 1)) {
+                sp->moved = 1;
+                sp->xf = g->x; sp->yf = g->y; sp->wf = g->w; sp->hf = g->h < 1.0f ? 1.0f : g->h;
+                /* where the hardware's rules (line limit, off-screen test) see it */
+                sp->x = (int)SDL_floorf(g->x + 0.5f) & 0x1FF;
+                sp->y = (int)SDL_floorf(g->y + 0.5f) & 0x1FF;
+                if (s.colmap_w_ready != scale) make_colmap_w(scale);
+            }
+        }
     }
 }
 
@@ -356,7 +461,7 @@ static void fb_lines(int g0, int g1) {
 }
 
 void render_lines(const ng_video_frame_t *f, int first, int count, const render_opts_t *o, uint32_t *out, int pitch) {
-    prepare(f, o, out, pitch);
+    prepare(f, NULL, o, out, pitch);
     draw_lines(first, first + count);
 }
 
@@ -380,6 +485,12 @@ void render_from_fb(const uint32_t *fb, const render_opts_t *o, uint32_t *out, i
 }
 
 void render_frame(const ng_video_frame_t *f, const render_opts_t *o, uint32_t *out, int pitch) {
-    prepare(f, o, out, pitch);
+    prepare(f, NULL, o, out, pitch);
+    run_bands(draw_lines);
+}
+
+void render_frame_geom(const ng_video_frame_t *f, const render_geom_t *geom, const render_opts_t *o,
+                       uint32_t *out, int pitch) {
+    prepare(f, geom, o, out, pitch);
     run_bands(draw_lines);
 }

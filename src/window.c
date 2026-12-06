@@ -15,6 +15,11 @@
  * FreeSync/G-Sync display refreshes then: 59.19 Hz exactly. Off: timed, may
  * tear.
  *
+ * Motion: on a display at least 1.2 times as fast as the game, with vsync,
+ * each refresh between two game frames shows an in-between frame
+ * (motion.c): the previous frame, its sprites part of the way to where the
+ * newest has them. The picture is a game frame late (16.9 ms).
+ *
  * Sound: an SDL audio stream at the YM2610's 55.5 kHz; its rate is nudged by
  * up to 0.5% to keep about 60 ms queued, so it neither runs dry nor drifts.
  *
@@ -31,10 +36,12 @@
  *   N:unplug:, N:plug:ps5               the virtual pad disconnected, connected
  *   SB2020_TEST_PAD=xbox|ps5|ps4|switch   the virtual pad, connected at start
  *   SB2020_TEST_SHOTS="N:file.png,..."   the window saved at present N
+ *   SB2020_TEST_REFRESH=240              act as a display at that rate (vblank simulated)
  */
 #include "window.h"
 #include "input.h"
 #include "menu.h"
+#include "motion.h"
 #include "render.h"
 #include "settings.h"
 #include <SDL3/SDL.h>
@@ -55,6 +62,9 @@ static SDL_Texture *s_hi;             /* the frame renderer's, at s_hi_scale */
 static SDL_Texture *s_cur;            /* the one on screen */
 static int s_hi_scale, s_have_frame, s_need_render;
 static const uint32_t *s_last_fb;
+static uint64_t s_motion_t0;                   /* the newest game frame's place on the 59.19 Hz timeline */
+static uint64_t s_picture_ns, s_pictures;      /* time spent making pictures (pace log) */
+static float s_alpha;                          /* where the next picture is between the two game frames */
 static SDL_AudioStream *s_audio;
 static int s_audio_rate;
 static video_config_t s_cfg;
@@ -70,6 +80,7 @@ static const char *const k_aspect[] = { "tv", "square", "stretch" };
 static const char *const k_filter[] = { "sharp", "smooth", "pixels", "crt", "edges" };
 static const char *const k_resolution[] = { "auto", "original", "2x", "3x", "4x" };
 static const char *const k_shrink[] = { "smooth", "original" };
+static const char *const k_motion[] = { "smooth", "off" };
 static const char *const k_pacing[] = { "original", "display" };
 static const char *const k_sync[] = { "vsync", "vrr", "off" };
 
@@ -84,6 +95,7 @@ static void load_config(void) {
     s_cfg.filter = pick(settings_get("filter", NULL), k_filter, FILTER_COUNT, FILTER_SHARP);
     s_cfg.resolution = pick(settings_get("resolution", NULL), k_resolution, RES_COUNT, RES_AUTO);
     s_cfg.shrink = pick(settings_get("shrink", NULL), k_shrink, SHRINK_COUNT, SHRINK_SMOOTH);
+    s_cfg.motion = pick(settings_get("motion", NULL), k_motion, MOTION_COUNT, MOTION_SMOOTH);
     s_cfg.integer = settings_get_int("integer_scale", 0, 0, 1);
     s_cfg.pacing = pick(settings_get("pacing", NULL), k_pacing, PACE_COUNT, PACE_ORIGINAL);
     s_cfg.sync = pick(settings_get("sync", NULL), k_sync, SYNC_COUNT, SYNC_VSYNC);
@@ -97,6 +109,7 @@ static void save_config(void) {
     settings_set("filter", k_filter[s_cfg.filter]);
     settings_set("resolution", k_resolution[s_cfg.resolution]);
     settings_set("shrink", k_shrink[s_cfg.shrink]);
+    settings_set("motion", k_motion[s_cfg.motion]);
     settings_set_int("integer_scale", s_cfg.integer);
     settings_set("pacing", k_pacing[s_cfg.pacing]);
     settings_set("sync", k_sync[s_cfg.sync]);
@@ -106,12 +119,19 @@ static void save_config(void) {
 }
 
 video_config_t *window_config(void) { return &s_cfg; }
+double window_refresh_hz(void) { return s_refresh_hz; }
+
+int window_motion_active(void) {
+    return s_cfg.motion == MOTION_SMOOTH && s_cfg.sync == SYNC_VSYNC && s_vsync_on &&
+           s_refresh_hz >= NATIVE_HZ * 1.2 && s_cfg.resolution != RES_ORIGINAL && s_cfg.filter != FILTER_EDGES;
+}
 void window_quit(void) { s_quit = 1; fprintf(stderr, "[window] quit from the menu\n"); }
 void window_toast(const char *msg) { menu_toast(msg); }
 
 static void update_refresh(void) {
     const SDL_DisplayMode *m = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(s_win));
     s_refresh_hz = m && m->refresh_rate > 1.0f ? m->refresh_rate : 0.0;
+    if (getenv("SB2020_TEST_REFRESH")) s_refresh_hz = atof(getenv("SB2020_TEST_REFRESH"));
     /* Match display: as many refreshes per game frame as fit 59.19 Hz best,
      * if that is within 2% of it. */
     s_period_ns = 1e9 / NATIVE_HZ;
@@ -186,7 +206,15 @@ static void screenshot(SDL_FRect r) {
  * the console's own, or the frame renderer's at 2x-4x; "auto" is the
  * smallest whole step at least as tall as the picture on screen, so the
  * last scaling step is a small one. CRT needs at least 2x. */
+static void make_picture_now(void);
 static void make_picture(void) {
+    uint64_t t = SDL_GetTicksNS();
+    make_picture_now();
+    s_picture_ns += SDL_GetTicksNS() - t;
+    s_pictures++;
+}
+
+static void make_picture_now(void) {
     if (!s_have_frame) return;
     s_need_render = 0;
     int crt = s_cfg.filter == FILTER_CRT, scale;
@@ -217,7 +245,11 @@ static void make_picture(void) {
     int pitch;
     if (!SDL_LockTexture(s_hi, NULL, &pixels, &pitch)) { s_cur = s_tex; return; }
     render_opts_t o = { scale, s_cfg.shrink == SHRINK_ORIGINAL ? RENDER_SHRINK_ORIGINAL : RENDER_SHRINK_TRUE, crt };
-    if (s_cfg.filter == FILTER_EDGES) {
+    if (window_motion_active() && motion_ready() && !menu_is_open()) {
+        static render_geom_t geom[381];
+        const ng_video_frame_t *fr = motion_frame(s_alpha, geom);
+        render_frame_geom(fr, geom, &o, (uint32_t *)pixels, pitch / 4);
+    } else if (s_cfg.filter == FILTER_EDGES) {
         static uint32_t one[GAME_W * GAME_H], two[GAME_W * 2 * GAME_H * 2];
         const uint32_t *src = s_last_fb;
         if (s_cfg.resolution != RES_ORIGINAL) {
@@ -260,9 +292,10 @@ static void pace_log(void) {
     if (t - t0 < 5000000000ull) return;
     double s = (t - t0) / 1e9;
     double q = s_audio && s_audio_rate ? SDL_GetAudioStreamQueued(s_audio) * 1000.0 / (s_audio_rate * 4) : 0;
-    fprintf(stderr, "[pace] %.3f frames/s, %.2f presents/s, sound queued %.1f ms, rate x%.4f\n",
+    fprintf(stderr, "[pace] %.3f frames/s, %.2f presents/s, sound queued %.1f ms, rate x%.4f, pictures %.3f ms\n",
             (s_frames - f0) / s, (s_presents - p0) / s, q,
-            s_audio ? SDL_GetAudioStreamFrequencyRatio(s_audio) : 0.0f);
+            s_audio ? SDL_GetAudioStreamFrequencyRatio(s_audio) : 0.0f, s_pictures ? s_picture_ns / 1e6 / s_pictures : 0.0);
+    s_picture_ns = 0; s_pictures = 0;
     t0 = t; f0 = s_frames; p0 = s_presents;
 }
 
@@ -401,9 +434,27 @@ static void run_test_events(void) {
     }
 }
 
+static struct { SDL_Surface *pic; const char *path; } s_held_shot[64];
+static int s_nheld;
+
+static void write_test_shots(void) {
+    for (int i = 0; i < s_nheld; i++) {
+        if (s_held_shot[i].pic && !SDL_SavePNG(s_held_shot[i].pic, s_held_shot[i].path))
+            fprintf(stderr, "[window] cannot write %s: %s\n", s_held_shot[i].path, SDL_GetError());
+        SDL_DestroySurface(s_held_shot[i].pic);
+    }
+    s_nheld = 0;
+}
+
 static void run_test_shots(void) {
     for (int i = 0; i < s_ntev; i++)
-        if (s_tev[i].at == s_presents && !strncmp(s_tev[i].what, "shot:", 5)) save_png(s_tev[i].what + 5, NULL);
+        if (s_tev[i].at == s_presents && !strncmp(s_tev[i].what, "shot:", 5) && s_nheld < 64) {
+            /* kept until the end: writing it now would hold up the next present */
+            s_held_shot[s_nheld].pic = SDL_RenderReadPixels(s_ren, NULL);
+            s_held_shot[s_nheld++].path = s_tev[i].what + 5;
+            fprintf(stderr, "[test] shot at present %llu: game frame %llu, in-between %.3f\n",
+                    (unsigned long long)s_presents, (unsigned long long)s_frames, s_alpha);
+        }
 }
 
 /* ---- events ---- */
@@ -480,8 +531,8 @@ static int win_open(const char *title, int scale) {
     s_cur = s_tex;
     render_init(0);
     window_apply();
-    fprintf(stderr, "[window] %s renderer, display %.2f Hz, vsync %s\n", SDL_GetRendererName(s_ren),
-            s_refresh_hz, s_vsync_on ? "on" : "off");
+    fprintf(stderr, "[window] %s renderer, display %.2f Hz, vsync %s, in-between frames %s\n", SDL_GetRendererName(s_ren),
+            s_refresh_hz, s_vsync_on ? "on" : "off", window_motion_active() ? "on" : "off");
 
     if (SDL_InitSubSystem(SDL_INIT_AUDIO)) {
         SDL_AudioSpec spec = { SDL_AUDIO_S16, 2, 55555 };
@@ -518,7 +569,12 @@ static void win_audio(const int16_t *samples, size_t frames, int rate) {
 }
 
 static bool win_frame(const uint32_t *fb, ng_input_t *in) {
-    if (fb) { s_last_fb = fb; s_have_frame = 1; s_need_render = 1; }
+    if (fb) {
+        s_last_fb = fb; s_have_frame = 1; s_need_render = 1;
+        /* s_next_ns is already the next frame's time: this one's is a period before */
+        if (window_motion_active()) { motion_push(ng_video_frame()); s_motion_t0 = s_next_ns - (uint64_t)s_period_ns; }
+        else motion_reset();
+    }
     int was_open = menu_is_open();
     for (;;) {
         run_test_events();
@@ -536,10 +592,25 @@ static bool win_frame(const uint32_t *fb, ng_input_t *in) {
             uint64_t t = SDL_GetTicksNS();
             if (t < s_next_ns) SDL_DelayPrecise(s_next_ns - t);
         }
+        if (window_motion_active()) {
+            /* This picture is shown at the next vblank. A frame's pictures
+             * are shown from half a refresh after its time to half a refresh
+             * after the next frame's (the loop's end test), so measured from
+             * half a refresh on, they run evenly from 0 to 1. */
+            double shown = (double)s_last_present + 0.5e9 / s_refresh_hz;
+            s_alpha = (float)((shown - (double)s_motion_t0) / s_period_ns);
+            if (motion_moving() && !menu_is_open()) s_need_render = 1;    /* a new in-between each refresh */
+        }
         draw();
         run_test_shots();
         SDL_RenderPresent(s_ren);
         s_presents++;
+        if (getenv("SB2020_TEST_REFRESH") && s_refresh_hz > 0) {     /* the next simulated vblank */
+            static uint64_t vblank;
+            uint64_t t = SDL_GetTicksNS(), period = (uint64_t)(1e9 / s_refresh_hz);
+            vblank = vblank + period > t ? vblank + period : t + period;
+            SDL_DelayPrecise(vblank - t);
+        }
         pace_log();
         uint64_t now = SDL_GetTicksNS();
         /* A present that didn't wait for the display (a hidden window, a
@@ -586,6 +657,7 @@ static bool win_frame(const uint32_t *fb, ng_input_t *in) {
 }
 
 static void win_close(void) {
+    write_test_shots();
     settings_save();
     input_shutdown();
     if (s_audio) SDL_DestroyAudioStream(s_audio);

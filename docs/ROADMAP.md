@@ -148,13 +148,44 @@ Done as follows:
   renderer draws that line from the live state, and all 5600 frames of the play script match the
   scanline renderer exactly. At 3x, the original shrink gives the 1x frame in 3x3 blocks on every
   frame, and so does the true shrink on all 2390 frames without shrunk sprites.
-- Not done: a GPU path (not needed for speed; phase 5 may still want one at very high refresh
-  rates), widescreen.
+- Not done: a GPU path (not needed for speed, even at 240 Hz in phase 5), widescreen.
 
 ## Phase 5 - 120/144 Hz
 Keep the last two game frames, draw in-betweens at the display's rate by interpolating each sprite
 chain's x/y/shrink; snap on tile changes, jumps and slot reuse; per-scene rules where heuristics
 fail. A setting: off (59.19/60) or on (display rate). Adds about one game frame of latency.
+
+Done as follows:
+- **What we found**: objects are sprite chains whose shape (length, height) holds from frame to
+  frame, and most move a few pixels a frame. But the game swaps most of its objects between two
+  sets of slots every frame (129... and 255...), animates some as they move (the HOME RUN ZONE
+  sign's tiles change every few frames), and flickers some at 30 Hz (shadows and the batter's box
+  outlines: shown every other frame, at the same place). So a slot alone doesn't say which object
+  is which, and neither does the first tile.
+- **Matching** (`src/motion.c`): between the previous frame and the newest, every pair of chains of
+  the same length and height at most 64 pixels apart each way is a candidate; the nearest pairs
+  are taken first, a changed first tile or another slot counting as a little further. Over the
+  play script, 174,000 chains on screen were matched (45,000 of them moving) and 1,400 were not
+  (their slot holds another shape or is free; 19 moved further): those stay where they were, as do
+  the flickering ones, so the flicker looks as it did. The in-between is the previous frame's
+  picture (tiles, palette, fix layer) with each chain moved part of the way (x, y, each strip's
+  width and the height step), so the game is shown one frame late.
+- **Renderer**: `render_frame_geom()` takes a fractional place and size per sprite and draws it
+  row by row of the output at 2x-4x (the 96-a-line limit and the off-screen test still go by its
+  nearest whole place); whole numbers that agree with VRAM draw exactly as `render_frame()`, which
+  `--render-check` confirms for every frame (alpha 0 is the previous frame, at 1x and 2x).
+- **Window**: with Sync *Vsync* on a display at least 1.2 times as fast as the game, each refresh
+  draws an in-between for the moment it will be shown (the next vblank, less half a refresh, so
+  they run evenly from 0 to 1 at any rate: 4.05 a frame at 240 Hz, 2.03 at 120). Nothing is
+  redrawn while nothing moves. A *Motion* setting (Display menu) turns it off. On the 240 Hz
+  display here: 59.197 frames and 239.99 presents a second, 0.25-0.7 ms a picture at 2x.
+- **Checks**: the scroll in the PLAY BALL pan steps an even 1 pixel a refresh at 2x and 240 Hz
+  (it stalled and jumped every few frames until the HOME RUN ZONE sign's tile changes stopped
+  breaking its match). `tests/window_test.sh` runs at a simulated 240 Hz (`SB2020_TEST_REFRESH`)
+  and checks that the in-betweens advance a quarter frame a refresh.
+- Not done: blending the 30 Hz flicker into steady half-transparent sprites (possible: the chains
+  are known), in-betweens for *Original* (the console's own picture) and *Smooth edges*, and with
+  *Variable refresh* (there the display already follows the game's 59.19 Hz).
 
 ## Phase 6 - achievements
 - Map the game's RAM: teams, score, innings, outs, batting/pitching events, game modes, money.

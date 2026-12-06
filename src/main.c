@@ -94,7 +94,8 @@ int main(int argc, char **argv) {
                "  --user-dir DIR        settings.ini, saves/, screenshots/ and logs/ in DIR\n"
                "  --render-check        compare the frame renderer with the scanline one, every frame\n"
                "  --render-check-dump DIR  ... and write the first mismatches there\n"
-               "  --render-bench SCALE  time the frame renderer at SCALE (1-4)\n\n");
+               "  --render-bench SCALE  time the frame renderer at SCALE (1-4)\n"
+               "  --motion-shot FRAME:FILE  in-between frames before FRAME at 4x, as FILE-0..3.png\n\n");
         fflush(stdout);
         return run(n, args);
     }
