@@ -1,0 +1,50 @@
+# Copyrighted game data - never commit
+game/
+roms/
+*.chd
+*.cue
+*.bin
+*.iso
+*.img
+*.PRG
+*.prg
+*.SPR
+*.spr
+*.FIX
+*.fix
+*.PCM
+*.pcm
+*.Z80
+*.z80
+IPL.TXT
+# Extracted CD audio
+*.wav
+*.flac
+*.ogg
+*.opus
+
+# Recompiled output and runtime entry lists (derived from game code)
+generated/
+entries*.txt
+
+# Upstream clones (neogeorecomp is pinned in docs/; our changes live in patches/)
+third_party/
+
+# Builds
+build/
+build-*/
+dist/
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Renderer output (game imagery)
+captures/
+screenshots/
+*.mp4
+
+# Personal Claude Code settings and agent scratch area
+.claude/settings.local.json
+.local/
+AGENTS.md
