@@ -5,7 +5,11 @@ project(sb2020 LANGUAGES C CXX)
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/neogeorecomp/src/cdbios.c)
     message(FATAL_ERROR "third_party/neogeorecomp is missing or unpatched: run scripts/setup.sh")
 endif()
+# The window is ours (SDL3, src/window.c); the toolkit's own SDL2 window is
+# left out, so the two SDLs never meet in one program.
+set(CMAKE_DISABLE_FIND_PACKAGE_SDL2 ON)
 add_subdirectory(third_party/neogeorecomp EXCLUDE_FROM_ALL)
+find_package(SDL3 3.2 CONFIG REQUIRED)
 
 # libchdr (BSD-3) reads the player's CHD; its codecs (LZMA, zlib, zstd, FLAC) are bundled.
 if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/third_party/libchdr/CMakeLists.txt)
@@ -34,8 +38,8 @@ target_link_libraries(sb2020_disc PRIVATE sb2020_disclib)
 add_executable(sb2020_recomp src/recomp_main.c)
 target_link_libraries(sb2020_recomp PRIVATE m68krecomp_core sb2020_disclib)
 
-add_executable(sb2020 src/main.c)
-target_link_libraries(sb2020 PRIVATE neogeorecomp sb2020_disclib)
+add_executable(sb2020 src/main.c src/window.c src/input.c src/menu.c src/settings.c src/log_file.c)
+target_link_libraries(sb2020 PRIVATE neogeorecomp sb2020_disclib SDL3::SDL3)
 
 if(SB2020_DISC OR SB2020_GAME_DIR)
     if(SB2020_DISC)

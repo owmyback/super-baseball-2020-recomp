@@ -70,13 +70,50 @@ Results:
 - Not exact, by design: interpreted and native runs can start a sound or track a frame apart,
   because interrupts reach native code at block boundaries (screens and game logic still match).
 
-## Phase 3 - platform (SDL3)
+## Phase 3 - platform (SDL3) (done, 2026-12-06)
 - Window: any size, aspect-correct (4:3 by default; stretch as an option), full screen, HiDPI, VRR.
 - Input: SDL3 gamepads (Xbox, PlayStation, Switch Pro; hot-plug, two players), keyboard;
   remapping; on-screen prompts in the pad's own glyphs. The mouse drives menus (ours, and the
   settings overlay), not the game itself (decided 2026-12-06).
 - Settings file (`settings.ini`) shared with RecompLauncher's settings; logs; saves (memory card);
   music and effects volume (`cdda_set_volume` is there for it).
+
+Done as follows:
+- **Toolkit hook**: `ng_set_window()` puts the game's own window in place of the toolkit's SDL2
+  one (left out of our build, so SDL2 and SDL3 never meet); `ng_set_volume()` scales the YM2610
+  (effects) and the CD audio (music). Memory card saves now go to a new file that replaces the old.
+- **Window** (`src/window.c`): resizable, high pixel density, borderless full screen (F11,
+  Alt+Enter, or the menu). Picture shape 4:3 (default), square pixels or stretch; filters *sharp*
+  (SDL's pixel-art scaling: even pixels at any size, edges antialiased), *smooth*, *pixels*;
+  optional integer scaling. Screenshots (F12) are the picture as shown, without the bars.
+- **Pacing**: *Vsync* presents at the display's rate and starts each game frame when due
+  (measured on a 240 Hz display: 59.19 frames/s, 240 presents/s); *Variable refresh* presents once
+  per frame, timed (59.19 presents/s); *Off* is timed without vsync. *Match display* speed runs at
+  refresh/k when that is within 2% of 59.19 Hz. A present that doesn't wait for the display can't
+  spin.
+- **Sound**: an SDL audio stream at 55.5 kHz whose rate is nudged up to ±0.5% to hold 60 ms queued;
+  on a real-clocked device (a PipeWire null sink) it held 55-64 ms with the correction within
+  ±0.05%. Paused with the menu.
+- **Input** (`src/input.c`): up to four bindings per control and player (`p1_a = key:Z, pad:a`,
+  `axis:leftx-`), defaults by button position; the first pad is player 1, the second player 2;
+  connects and disconnects are shown. Button names from the pad's type: A/B/X/Y, Cross/Circle/
+  Square/Triangle, Switch's B/A/Y/X, and their Start/Back/Guide/shoulder names.
+- **Menu** (`src/menu.c`): Esc, Guide, Back+Start, right click or the mouse's menu button; pauses
+  the game; display, sound, controls (add a binding by pressing it, clear, reset), quit. Keyboard,
+  pad and mouse (hover, click the arrows, wheel, right click back, click outside to close). After it
+  closes, the game sees no input until everything is let go.
+- **Files** (`src/settings.c`, `src/log_file.c`): XDG / `%LOCALAPPDATA%` folders as RecompLauncher
+  expects; `settings.ini` keeps lines it doesn't know and is replaced whole on save; the disc is
+  asked for once (SDL's file dialog) and remembered, and forgotten again if the game won't start
+  from it; errors are shown in a message box naming the log; the log rotates (3 kept) and still
+  reaches the terminal.
+- Checked (offscreen driver, scripted keys, mouse and a virtual pad; `tests/window_test.sh`): menu
+  and rebinding with keyboard, PS5 pad and mouse; Switch and PlayStation names; unplugging and
+  plugging; settings saved and other lines kept; the three filters, three shapes and integer
+  scaling at 1920x1080; music and effects volume (0/0 is silent; music-only and effects-only add up
+  to the full mix); `--verify` still 0 mismatches.
+- Not yet exercised: a memory card save from the game (it doesn't save in the first few minutes
+  of play); full screen on a real display; Windows (built in phase 7's CI).
 
 ## Phase 4 - renderer
 - A frame renderer from the sprite list (SCB1-4, fix map, palettes), GPU-drawn, pixel-identical to

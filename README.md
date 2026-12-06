@@ -17,20 +17,23 @@ extracted files, screenshots) is ever committed.
 - Achievements: our own set (the game has none), reported to RecompLauncher.
 
 ## Status
-Phases 1 and 2 done (`docs/ROADMAP.md`). The recompiled program boots, plays its attract mode and
-plays a game, headless, on [neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) with our
-Neo Geo CD board and high-level BIOS (`patches/`). Sound is complete: the YM2610 (effects, voices)
-and the CD-audio music, streamed from your disc image. No system files are needed. Every recompiled
-block checks out against the interpreter (`--verify`, 0 mismatches, equal cycle counts). Next: the
-window, controllers and scaling (phase 3).
+Phases 1 to 3 done (`docs/ROADMAP.md`). The recompiled program runs on
+[neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) with our Neo Geo CD board and
+high-level BIOS (`patches/`): attract mode, menus and games, with all of its sound (the YM2610's
+effects and voices, and the CD-audio music streamed from your disc image). No system files are
+needed. Every recompiled block checks out against the interpreter (`--verify`, 0 mismatches, equal
+cycle counts). It plays in an SDL3 window of any size or full screen, with Xbox, PlayStation and
+Switch pads (two players) or the keyboard, remappable, and a menu for the display, sound and
+controls. Next: the renderer (phase 4).
 
 ## Getting started (Linux)
-Needs git, CMake 3.20+, Ninja or make, and a C/C++ compiler.
+Needs git, CMake 3.20+, Ninja or make, a C/C++ compiler and SDL 3.2 or newer (Fedora: `SDL3-devel`;
+Debian/Ubuntu: `libsdl3-dev`).
 ```
 scripts/setup.sh                       # neogeorecomp v0.2.0 + our patches, libchdr
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release -DSB2020_DISC="/path/to/2020 Super Baseball (JP).chd"
 cmake --build build
-build/sb2020 --disc "/path/to/2020 Super Baseball (JP).chd" --headless --frames 900 --screenshot 899:captures/title.png
+build/sb2020                           # asks for the disc image the first time
 ```
 The disc image can be a `.chd`, a `.cue` with its `.bin` file(s), or an `.iso` of the data track
 (no music then). The build recompiles the program from it, and the game reads its files and music
@@ -39,17 +42,53 @@ from it at run time; a build refuses a disc whose program is not the one it was 
 `tools/extract_disc.py IMAGE --out game` (Python 3) extracts and SHA-1-checks the data files, for
 `-DSB2020_GAME_DIR=game` and `--game-path game` instead.
 
-Useful runtime options: `--input tests/play.txt` (scripted buttons), `--verify`, `--interp`,
-`--memcard FILE`, `--country 0|1|2`, `--wav FILE`; `--help` lists the rest. Set `NG_CDDA_LOG=1` to
-see the music requests. The window build needs SDL; it is headless-only until phase 3.
+## Playing
+| | Keyboard | Pad |
+|---|---|---|
+| Move | arrows | d-pad, left stick |
+| A B C D | Z X C V | south, east, west, north (A B X Y on Xbox; Cross Circle Square Triangle) |
+| Start, Select | Enter, Backspace | Start (Menu, Options, +), Back (View, Share/Create, -) |
+| Menu | Esc | Guide (Xbox, PS, Home), or Back + Start together |
+
+The first pad is player 1, the second player 2; pads can come and go. In the menu (it pauses the
+game): display (window or full screen, picture shape 4:3 / square pixels / stretch, filter sharp /
+smooth / pixels, integer scaling, speed, sync), sound (music and effects volume) and controls (up
+to four keys or buttons per control and player). Prompts name the buttons as your pad does. The
+mouse works in the menu, and opens it with a right click or the button that shows when it moves; the
+game itself doesn't use it. F11 or Alt+Enter switches to full screen, F12 saves a screenshot.
+
+Sync: *Vsync* (default) shows the game's 59.19 Hz frames at the display's own refresh, repeating
+a frame where needed. *Variable refresh*, for FreeSync/G-Sync displays, shows each frame once and
+the display follows at 59.19 Hz. *Off* times the frames itself and may tear. Speed *Match display*
+runs the game at the display's rate where one is close (60, 120, 240 Hz: 1.4% fast) for evenly
+spaced frames; the music follows.
+
+Your files (`--user-dir DIR` puts them all in DIR):
+- Linux: `~/.config/super-baseball-2020-recomp/settings.ini`, and `saves/` (the memory card),
+  `screenshots/` and `logs/` in `~/.local/share/super-baseball-2020-recomp/`
+- Windows: all of them in `%LOCALAPPDATA%\super-baseball-2020-recomp\`
+
+`settings.ini` is plain `key = value` lines; lines it doesn't know (RecompLauncher's) are kept.
+The disc image is remembered there (`disc =`). `logs/sb2020.log` is the last run's log (the two
+before are `.1` and `.2`); it goes to the terminal too.
+
+## Testing
+Useful runtime options: `--headless` (no window, as fast as it goes, none of your files touched),
+`--input tests/play.txt` (scripted buttons), `--frames N`, `--screenshot N:FILE.png`, `--verify`,
+`--interp`, `--memcard FILE`, `--country 0|1|2`, `--wav FILE`; `--help` lists the rest. Set
+`NG_CDDA_LOG=1` to see the music requests, `SB2020_PACE_LOG=1` for frame and sound timing.
+`tests/window_test.sh build DISC` drives the window, menu, pad and settings without a display
+(SDL's offscreen driver and a virtual pad; the test hooks are described in `src/window.c`).
 
 ## Layout
 - `src/`       - the game (`main.c`), the generator (`recomp_main.c`), the disc reader (`disc.c`:
-                 CHD via libchdr, CUE/BIN, ISO) and its tool (`disc_tool.c`)
+                 CHD via libchdr, CUE/BIN, ISO) and its tool (`disc_tool.c`); the window
+                 (`window.c`), input (`input.c`), menu (`menu.c`), settings and folders
+                 (`settings.c`), the log file (`log_file.c`)
 - `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS, CD audio) and to
                  Musashi
 - `scripts/`   - `setup.sh`: fetches neogeorecomp and libchdr at pinned revisions, applies patches
-- `tests/`     - input scripts for headless runs
+- `tests/`     - input scripts for headless runs, `window_test.sh`
 - `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis)
 - `tools/`     - `extract_disc.py` (the data files out of a CHD/CUE/ISO, SHA-1 checked),
                  `find_code.py` (68000 code discovery; needs `capstone`)

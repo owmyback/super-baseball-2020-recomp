@@ -1,8 +1,22 @@
-/* The game: the recompiled program on neogeorecomp's Neo Geo CD board.
- * Built without the recompiled code (neither SB2020_DISC nor
- * SB2020_GAME_DIR at configure time) it runs the program in the interpreter. */
-#include "game.h"
+/*
+ * main.c — 2020 Super Baseball.
+ *
+ * Everything neogeorecomp's runtime takes on the command line works here
+ * (--help lists it), plus --user-dir DIR for the player's files. With a
+ * window, and no --disc or --game-path, the disc is the one in settings.ini,
+ * or the one the player picks (then remembered); the memory card is
+ * <user>/saves/memcard.bin; the log goes to <user>/logs/sb2020.log.
+ * --headless runs touch none of the player's files.
+ */
+#include <SDL3/SDL.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 #include "disc.h"
+#include "game.h"
+#include "log_file.h"
+#include "settings.h"
+#include "window.h"
 
 #ifdef SB2020_RECOMPILED
 extern const ng_func_entry_t ng_recomp_table[];
@@ -10,7 +24,50 @@ extern const size_t ng_recomp_count;
 extern const uint32_t ng_recomp_program_crc32, ng_recomp_program_size;
 #endif
 
-int main(int argc, char **argv) {
+static int has(int argc, char **argv, const char *opt) {
+    for (int i = 1; i < argc; i++) if (!strcmp(argv[i], opt)) return 1;
+    return 0;
+}
+
+static int disc_ok(const char *path) {
+    ng_cd_disc_t d;
+    memset(&d, 0, sizeof(d));
+    if (disc_open(path, &d)) return 0;
+    if (d.close) d.close(d.user);
+    return 1;
+}
+
+/* SDL's file dialog answers from its own thread or the event loop: wait for it. */
+static char s_picked[2048];
+static SDL_AtomicInt s_pick_done;
+
+static void SDLCALL picked(void *user, const char *const *files, int filter) {
+    (void)user; (void)filter;
+    if (!files) fprintf(stderr, "[main] the file dialog failed: %s\n", SDL_GetError());
+    else if (files[0]) snprintf(s_picked, sizeof(s_picked), "%s", files[0]);
+    SDL_SetAtomicInt(&s_pick_done, 1);
+}
+
+static const char *pick_disc(void) {
+    static const SDL_DialogFileFilter filters[] = {
+        { "Disc images (CHD, CUE, ISO)", "chd;cue;iso" },
+        { "All files", "*" },
+    };
+    if (!SDL_Init(SDL_INIT_VIDEO)) return NULL;
+    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "2020 Super Baseball",
+        "Choose your 2020 Super Baseball (Neo Geo CD) disc image: a CHD, or a CUE with its BIN files.", NULL);
+    s_picked[0] = 0;
+    SDL_SetAtomicInt(&s_pick_done, 0);
+    SDL_ShowOpenFileDialog(picked, NULL, NULL, filters, 2, NULL, false);
+    while (!SDL_GetAtomicInt(&s_pick_done)) {
+        SDL_Event e;
+        while (SDL_PollEvent(&e)) {}
+        SDL_Delay(10);
+    }
+    return s_picked[0] ? s_picked : NULL;
+}
+
+static int run(int argc, char **argv) {
     ng_cd_game_t game = k_sb2020;
     game.open_disc = disc_open;
 #ifdef SB2020_RECOMPILED
@@ -20,4 +77,71 @@ int main(int argc, char **argv) {
 #else
     return ng_main_cd(argc, argv, &game, NULL, 0);
 #endif
+}
+
+int main(int argc, char **argv) {
+    /* --user-dir is ours; the rest goes to the runtime */
+    const char *user_dir = NULL;
+    char **args = (char **)calloc((size_t)argc + 8, sizeof(char *));
+    int n = 0;
+    for (int i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "--user-dir") && i + 1 < argc) { user_dir = argv[++i]; continue; }
+        args[n++] = argv[i];
+    }
+    if (has(n, args, "--help") || has(n, args, "-h")) {
+        printf("2020 Super Baseball (recompiled)\n"
+               "  --user-dir DIR        settings.ini, saves/, screenshots/ and logs/ in DIR\n\n");
+        fflush(stdout);
+        return run(n, args);
+    }
+    if (has(n, args, "--headless")) return run(n, args);
+
+    paths_init(user_dir);
+    const char *log = log_file_start(paths_logs());
+    settings_load();
+    fprintf(stderr, "[main] settings %s, player files %s\n", paths_settings(), paths_user());
+
+    int from_settings = 0;
+    if (!has(n, args, "--disc") && !has(n, args, "--game-path")) {
+        static char disc[2048];
+        const char *saved = settings_get("disc", NULL);
+        if (saved && disc_ok(saved)) {
+            snprintf(disc, sizeof(disc), "%s", saved);
+        } else {
+            if (saved) fprintf(stderr, "[main] the disc in settings.ini (%s) cannot be read\n", saved);
+            const char *p = NULL;
+            while ((p = pick_disc()) && !disc_ok(p))
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "2020 Super Baseball",
+                                         "That file can't be read as a disc image. Choose another.", NULL);
+            if (!p) { fprintf(stderr, "[main] no disc chosen\n"); log_file_stop(); return 2; }
+            snprintf(disc, sizeof(disc), "%s", p);
+            settings_set("disc", disc);
+            settings_save();
+        }
+        args[n++] = (char *)"--disc";
+        args[n++] = disc;
+        from_settings = 1;
+    }
+    if (!has(n, args, "--memcard")) {
+        static char card[1200];
+        snprintf(card, sizeof(card), "%s/memcard.bin", paths_saves());
+        args[n++] = (char *)"--memcard";
+        args[n++] = card;
+    }
+
+    ng_set_window(window_get());
+    int rc = run(n, args);
+    if (rc) {
+        if (from_settings) {           /* the wrong game, perhaps: ask again next time */
+            settings_set("disc", "");
+            settings_save();
+        }
+        char msg[1600];
+        snprintf(msg, sizeof(msg), "2020 Super Baseball could not start.%s%s", log ? "\n\nThe log has the details:\n" : "",
+                 log ? log : "");
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "2020 Super Baseball", msg, NULL);
+    }
+    log_file_stop();
+    free(args);
+    return rc;
 }

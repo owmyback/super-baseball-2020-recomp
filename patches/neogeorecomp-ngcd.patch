@@ -64,13 +64,36 @@ index feeaf77..bdae6b1 100644
  }
  /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
 diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
-index 1ec5485..eb16dd7 100644
+index 1ec5485..3477dc0 100644
 --- a/include/neogeorecomp/neogeo.h
 +++ b/include/neogeorecomp/neogeo.h
-@@ -65,6 +65,39 @@ enum {
+@@ -11,6 +11,7 @@
+ 
+ #include <stdint.h>
+ #include <stddef.h>
++#include <stdbool.h>
+ 
+ #ifdef __cplusplus
+ extern "C" {
+@@ -65,6 +66,54 @@ enum {
  int ng_main(int argc, char **argv, const ng_game_t *game,
              const ng_func_entry_t *funcs, size_t nfuncs);
  
++/* A window of the game's own in place of the toolkit's (window_sdl.c);
++ * set it before ng_main/ng_main_cd. --headless never opens it. */
++typedef struct {
++    int  (*open)(const char *title, int scale);              /* 0 = ok */
++    /* Shows `fb` (NG_SCREEN_W x NG_SCREEN_H ARGB; NULL: no new frame yet),
++     * fills `in`, and returns when the next frame is due. false = quit. */
++    bool (*frame)(const uint32_t *fb, ng_input_t *in);
++    void (*audio)(const int16_t *samples, size_t frames, int rate);   /* stereo */
++    void (*close)(void);
++} ng_window_t;
++void ng_set_window(const ng_window_t *w);
++
++/* Percent of each source's own level: music is CD audio, effects the YM2610. */
++void ng_set_volume(int music, int effects);
++
 +/* A Neo Geo CD disc, read by the game's own code (CHD, CUE/BIN...): the
 + * toolkit only needs files from the data track and audio frames. */
 +typedef struct {
@@ -290,10 +313,10 @@ index be9267b..bd63c7e 100644
  }
 diff --git a/src/cdbios.c b/src/cdbios.c
 new file mode 100644
-index 0000000..860726e
+index 0000000..4346ed2
 --- /dev/null
 +++ b/src/cdbios.c
-@@ -0,0 +1,431 @@
+@@ -0,0 +1,439 @@
 +/*
 + * cdbios.c — a high-level Neo Geo CD system ROM.
 + *
@@ -535,12 +558,20 @@ index 0000000..860726e
 +enum { CARD_BYTES = 0x2000, CARD_BLOCK = 64, DIR_ENTRIES = 32, DIR_BLOCKS = 4 };
 +enum { ANS_OK = 0x00, ANS_MISSING = 0x82, ANS_FULL = 0x84 };
 +
++/* Written beside the old one, then put in its place: a crash mid-write
++ * leaves the old card, not half of the new one. */
 +static void card_save_file(void) {
 +    if (!s_card_path) return;
-+    FILE *f = fopen(s_card_path, "wb");
-+    if (!f) { fprintf(stderr, "[cdbios] cannot write the memory card %s\n", s_card_path); return; }
-+    fwrite(bus_memcard(), 1, CARD_BYTES, f);
-+    fclose(f);
++    char tmp[4096];
++    snprintf(tmp, sizeof(tmp), "%s.new", s_card_path);
++    FILE *f = fopen(tmp, "wb");
++    if (!f) { fprintf(stderr, "[cdbios] cannot write the memory card %s\n", tmp); return; }
++    size_t n = fwrite(bus_memcard(), 1, CARD_BYTES, f);
++    if (fclose(f) || n != CARD_BYTES) { fprintf(stderr, "[cdbios] cannot write the memory card %s\n", tmp); remove(tmp); return; }
++#ifdef _WIN32
++    remove(s_card_path);                  /* rename() there won't replace a file */
++#endif
++    if (rename(tmp, s_card_path)) fprintf(stderr, "[cdbios] cannot replace the memory card %s\n", s_card_path);
 +}
 +
 +static uint8_t *card_find(uint16_t fcb, uint8_t sub) {
@@ -1167,7 +1198,7 @@ index adf6bfd..7528760 100644
          break;
      case 0xE: break;   /* TIMERSTOP only matters on PAL boards */
 diff --git a/src/neogeo.c b/src/neogeo.c
-index 3d16236..c201aa7 100644
+index 3d16236..ed598b0 100644
 --- a/src/neogeo.c
 +++ b/src/neogeo.c
 @@ -25,7 +25,8 @@ static uint32_t s_fb[NG_SCREEN_W * NG_SCREEN_H];
@@ -1220,7 +1251,7 @@ index 3d16236..c201aa7 100644
      ng_cycles = 0;
      ng_frame_start = 0;
      bus_reset();
-@@ -193,8 +204,47 @@ static void power_on(void) {
+@@ -193,8 +204,59 @@ static void power_on(void) {
      video_set_fix_bios(1);
      audio_select_bios_rom(1);
      audio_reset();
@@ -1228,6 +1259,13 @@ index 3d16236..c201aa7 100644
 -    ng_irq_pending = 4;        /* IRQ3 is asserted at power-on until the BIOS acks it */
 +    exec_reset();              /* SSP and PC from $000000: on the CD, the program's own vectors */
 +    ng_irq_pending = cd ? 0 : 4;   /* IRQ3 is asserted at power-on until the BIOS acks it */
++}
++
++static int s_effects_volume = 100;
++
++void ng_set_volume(int music, int effects) {
++    cdda_set_volume(music);
++    s_effects_volume = effects < 0 ? 0 : effects > 200 ? 200 : effects;
 +}
 +
 +/* From power-on to the last frame; shared by cartridge and CD games. */
@@ -1249,6 +1287,11 @@ index 3d16236..c201aa7 100644
 +        io_set_inputs(&in);
 +        run_frame();
 +        size_t n = audio_take_samples(samples, 4096);
++        if (s_effects_volume != 100)
++            for (size_t i = 0; i < n * 2; i++) {
++                int32_t v = samples[i] * s_effects_volume / 100;
++                samples[i] = (int16_t)(v < -32768 ? -32768 : v > 32767 ? 32767 : v);
++            }
 +        if (cd) cdda_mix(samples, n, NG_AUDIO_RATE);
 +        platform_audio(samples, n);
 +        for (int i = 0; i < o->nshots; i++)
@@ -1270,7 +1313,7 @@ index 3d16236..c201aa7 100644
  }
  
  int ng_main(int argc, char **argv, const ng_game_t *game,
-@@ -230,7 +280,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -230,7 +292,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
          vroms[nv] = v;
      }
  
@@ -1279,7 +1322,7 @@ index 3d16236..c201aa7 100644
      bus_init(&board);
      io_reset(1);
      video_load(crom, game->crom_size, srom, srom_sz, sfix, lo);
-@@ -238,37 +288,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -238,37 +300,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
      audio_init(m1, m1_sz, sm1, vroms, vsizes, nv);
      exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
      exec_set_verify(o.verify);
@@ -1442,6 +1485,60 @@ index 7031a9e..12f0d93 100644
  /* ---- host platform (platform.c) ---- */
  void platform_early_init(void);       /* crash reporting; call first */
  int  platform_init(const char *title, int scale, int headless, const char *record_path);
+diff --git a/src/platform.c b/src/platform.c
+index 95c3e41..4ad21fa 100644
+--- a/src/platform.c
++++ b/src/platform.c
+@@ -78,6 +78,10 @@ void window_audio(const int16_t *samples, size_t frames) { (void)samples; (void)
+ void window_close(void) {}
+ #endif
+ 
++static const ng_window_t *s_window;      /* the game's own, if it has one */
++
++void ng_set_window(const ng_window_t *w) { s_window = w; }
++
+ int platform_init(const char *title, int scale, int headless, const char *record_path) {
+     s_headless = headless;
+     if (record_path) {
+@@ -89,12 +93,14 @@ int platform_init(const char *title, int scale, int headless, const char *record
+         s_rec = popen(cmd, "wb");
+         if (!s_rec) { fprintf(stderr, "error: cannot start ffmpeg for --record\n"); return -1; }
+     }
+-    return headless ? 0 : window_open(title, scale);
++    if (headless) return 0;
++    return s_window ? s_window->open(title, scale) : window_open(title, scale);
+ }
+ 
+ bool platform_frame(const uint32_t *fb, ng_input_t *in) {
+     if (fb && s_rec) fwrite(fb, 4, NG_SCREEN_W * NG_SCREEN_H, s_rec);
+-    return s_headless ? true : window_frame(fb, in);
++    if (s_headless) return true;
++    return s_window ? s_window->frame(fb, in) : window_frame(fb, in);
+ }
+ 
+ /* ---- audio: the window, and --wav ---- */
+@@ -133,13 +139,19 @@ void platform_audio(const int16_t *samples, size_t frames) {
+         }
+         s_wav_bytes += (uint32_t)(frames * 4);
+     }
+-    if (!s_headless && !s_mute) window_audio(samples, frames);
++    if (!s_headless && !s_mute) {
++        if (s_window) s_window->audio(samples, frames, NG_AUDIO_RATE);
++        else window_audio(samples, frames);
++    }
+ }
+ 
+ void platform_shutdown(void) {
+     if (s_rec) { pclose(s_rec); s_rec = NULL; }
+     if (s_wav) { fseek(s_wav, 0, SEEK_SET); wav_header(s_wav, s_wav_bytes); fclose(s_wav); s_wav = NULL; }
+-    if (!s_headless) window_close();
++    if (!s_headless) {
++        if (s_window) s_window->close();
++        else window_close();
++    }
+ }
+ 
+ /* ---- PNG writer (stored deflate blocks; no zlib dependency) ---- */
 diff --git a/src/romload.c b/src/romload.c
 index aa1708a..3402f24 100644
 --- a/src/romload.c
