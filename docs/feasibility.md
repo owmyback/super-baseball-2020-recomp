@@ -21,9 +21,9 @@ heuristics, not something the recompilation gives by itself. See "Frame rate" be
   `be422bcf06e29f9c99c71628766673b104f18913`
 - Track 1: MODE1, 3,687 sectors -> ISO9660 (volume "2020 SUPER BASE BALL", prepared on MacTOPiX).
 - Tracks 2-40: 39 CD-DA tracks, ~36.4 min: the music.
-- `tools/extract_disc.py` reads the CHD (map + LZMA/zlib hunks, no FLAC yet), a `.cue`/`.bin` or
-  an `.iso`, and writes the files IPL.TXT lists, checked against the SHA-1s below. (It replaced
-  `chd_extract_data.py`, which wrote the data track for `7z x` to extract.)
+- `tools/extract_disc.py` reads the CHD (map + LZMA/zlib hunks; it skips the FLAC audio), a
+  `.cue`/`.bin` or an `.iso`, and writes the files IPL.TXT lists, checked against the SHA-1s below.
+  The game itself reads the image, audio included, through `src/disc.c` (libchdr).
 
 | File | Size | What it is | IPL.TXT target |
 |---|---|---|---|

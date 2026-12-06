@@ -1,12 +1,13 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 06ebae4..d188c77 100644
+index 06ebae4..ce22e57 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
-@@ -84,6 +84,7 @@ add_library(neogeorecomp STATIC
+@@ -84,6 +84,8 @@ add_library(neogeorecomp STATIC
      src/audio.c
      src/ym2610.cpp
      src/platform.c
 +    src/cdbios.c
++    src/cdda.c
      src/romload.c)
  target_include_directories(neogeorecomp
      PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include
@@ -63,19 +64,41 @@ index feeaf77..bdae6b1 100644
  }
  /* DIVU/DIVS return false on divide-by-zero; the caller raises vector 5. */
 diff --git a/include/neogeorecomp/neogeo.h b/include/neogeorecomp/neogeo.h
-index 1ec5485..89c4ebe 100644
+index 1ec5485..eb16dd7 100644
 --- a/include/neogeorecomp/neogeo.h
 +++ b/include/neogeorecomp/neogeo.h
-@@ -65,6 +65,17 @@ enum {
+@@ -65,6 +65,39 @@ enum {
  int ng_main(int argc, char **argv, const ng_game_t *game,
              const ng_func_entry_t *funcs, size_t nfuncs);
  
-+/* A Neo Geo CD game: its files come from the disc (--game-path, the folder
-+ * holding IPL.TXT and the files it lists) and the system ROM is high level
++/* A Neo Geo CD disc, read by the game's own code (CHD, CUE/BIN...): the
++ * toolkit only needs files from the data track and audio frames. */
++typedef struct {
++    void *user;
++    /* A file in the data track's root directory, malloc'd; NULL if absent. */
++    uint8_t *(*read_file)(void *user, const char *name, size_t *size);
++    /* Frames (1/75 s) in audio track `track` after its pregap; 0 if it is
++     * not an audio track. */
++    uint32_t (*audio_frames)(void *user, int track);
++    /* Frame `frame` of audio track `track`: 588 stereo samples, L/R
++     * interleaved, host byte order. 0 = ok. */
++    int (*read_audio)(void *user, int track, uint32_t frame, int16_t *out);
++    void (*close)(void *user);
++} ng_cd_disc_t;
++
++/* A Neo Geo CD game. Its files come from the disc image (--disc, through
++ * open_disc) or a folder holding IPL.TXT and the files it lists
++ * (--game-path); CD audio needs the image. The system ROM is high level
 + * (cdbios.c), so no system files are needed. */
 +typedef struct {
 +    const char *name;                 /* short name, e.g. "sb2020" */
 +    const char *title;                /* window title */
++    /* Opens a disc image; 0 = ok. NULL: --disc is not supported. */
++    int (*open_disc)(const char *path, ng_cd_disc_t *disc);
++    /* The program the recompiled code was made from (the generator writes
++     * ng_recomp_program_crc32/_size); the runtime refuses any other. 0 = no
++     * check. */
++    uint32_t program_crc32, program_size;
 +} ng_cd_game_t;
 +
 +int ng_main_cd(int argc, char **argv, const ng_cd_game_t *game,
@@ -267,10 +290,10 @@ index be9267b..bd63c7e 100644
  }
 diff --git a/src/cdbios.c b/src/cdbios.c
 new file mode 100644
-index 0000000..2137609
+index 0000000..860726e
 --- /dev/null
 +++ b/src/cdbios.c
-@@ -0,0 +1,391 @@
+@@ -0,0 +1,431 @@
 +/*
 + * cdbios.c — a high-level Neo Geo CD system ROM.
 + *
@@ -294,8 +317,14 @@ index 0000000..2137609
 + *   - a stand-in ROM image at $C00000 whose jump table points at itself, for
 + *     code that reads the system ROM (bit 7 of $C00400 = 0: a home system).
 + *
-+ * CD audio (the Z80's $FEF8 command pairs) comes with phase 2 of the game
-+ * port; until then SYSTEM_IO ignores them.
++ * CD audio (cdda.c) is requested two ways, both checked by SYSTEM_IO:
++ *   - the Z80 driver leaves a command/track pair in its RAM, at $FEF8 when
++ *     header byte $107 (bit 7 masked) is 0 or 1, else at the word at $13A
++ *     (0: not used, $FFFF: $FEF8). The driver never clears it, so this
++ *     ROM consumes it: it runs the command and zeroes the pair (an
++ *     assumption: the real ROM's handling is undocumented);
++ *   - the game calls $C0056A with the pair in D0, once $10F6D9 says the
++ *     drive is ready (always, here).
 + */
 +#include "ng_internal.h"
 +#include <neogeorecomp/bus.h>
@@ -317,6 +346,7 @@ index 0000000..2137609
 +    E_CARD_ERROR      = 0xC0046E,
 +    E_FIX_CLEAR       = 0xC004C2,
 +    E_HBLANK          = 0xC004DA,
++    E_CDDA_CMD        = 0xC0056A,
 +    E_VIDEOEN         = 0xC00570,
 +    E_TABLE_END       = 0xC005A0,
 +    /* continuation points of our own, past anything the real ROM uses */
@@ -346,6 +376,7 @@ index 0000000..2137609
 +    BIOS_FRAME_COUNTER = 0x10FE88,
 +    BIOS_STATCURNT_RAW = 0x10FEDC,
 +    BIOS_STATCHANGE_RAW= 0x10FEDD,
++    BIOS_CDDA_READY    = 0x10F6D9,
 +};
 +
 +static int s_country;                /* 0 Japan, 1 USA, 2 Europe */
@@ -353,6 +384,7 @@ index 0000000..2137609
 +static uint8_t s_playing;            /* players PLAYER_START accepted this game (bit per player) */
 +static const char *s_card_path;
 +static uint8_t s_reported[(E_TABLE_END - 0xC00400) / 2];
++static uint32_t s_cdda_mailbox;      /* Z80 address of the command/track pair; 0 = none */
 +
 +static void rts(void) { CPU.pc = ng_pop32(); }
 +
@@ -389,8 +421,28 @@ index 0000000..2137609
 +    for (int i = 0; i < 10; i++) ng_w8(BIOS_GAME_DIP + 6 + i, ng_r8(tbl + 22 + i) >> 4);
 +}
 +
++static void cdda_find_mailbox(void) {
++    uint8_t flag = ng_r8(0x107) & 0x7F;
++    uint16_t at = ng_r16(0x13A);
++    s_cdda_mailbox = flag <= 1 || at == 0xFFFF ? 0xFEF8 : at;
++}
++
++/* The Z80's request, if it left one. */
++static void cdda_poll(void) {
++    uint8_t *z = audio_z80_ram();
++    if (!z || !s_cdda_mailbox || s_cdda_mailbox > 0xFFFE) return;
++    audio_sync();
++    uint8_t cmd = z[s_cdda_mailbox], track = z[s_cdda_mailbox + 1];
++    if (!cmd && !track) return;
++    z[s_cdda_mailbox] = z[s_cdda_mailbox + 1] = 0;
++    cdda_command(cmd, track);
++}
++
 +static void hle_reset(void) {
 +    for (uint32_t a = 0x10FD80; a < 0x10FF00; a++) ng_w8(a, 0);
++    ng_w8(BIOS_CDDA_READY, 1);
++    cdda_find_mailbox();
++    cdda_reset();
 +    ng_w8(BIOS_MVS_FLAG, 0);
 +    ng_w8(BIOS_COUNTRY_CODE, (uint8_t)s_country);
 +    ng_w8(BIOS_P1STATUS, 1);                     /* a normal joypad in each port */
@@ -439,6 +491,7 @@ index 0000000..2137609
 +
 +static void hle_system_io(void) {
 +    uint8_t starts = read_inputs();
++    cdda_poll();
 +    ng_cycles += 300;
 +    uint8_t mode = ng_r8(BIOS_USER_MODE);
 +    if (mode != 2) s_playing = 0;
@@ -462,6 +515,7 @@ index 0000000..2137609
 +/* The game's VBlank handler jumps here while BIOS_SYSTEM_MODE bit 7 is clear. */
 +static void hle_system_int1(void) {
 +    read_inputs();
++    cdda_poll();
 +    ng_w8(0x300001, 0);                         /* watchdog */
 +    ng_w16(0x3C000C, 4);                        /* acknowledge VBlank */
 +    ng_cycles += 300;
@@ -595,6 +649,14 @@ index 0000000..2137609
 +
 +static void hle_hblank(void) { rts(); }
 +
++/* ---- CD audio, direct: D0 = command << 8 | BCD track ---- */
++
++static void hle_cdda_cmd(void) {
++    cdda_command((uint8_t)(CPU.d[0] >> 8), (uint8_t)CPU.d[0]);
++    ng_cycles += 200;
++    rts();
++}
++
 +/* ---- everything else ---- */
 +
 +static void hle_unimplemented(void) {
@@ -658,10 +720,174 @@ index 0000000..2137609
 +    exec_add_hle(E_FIX_CLEAR, hle_fix_clear);
 +    exec_add_hle(E_HBLANK, hle_hblank);
 +    exec_add_hle(E_VIDEOEN, hle_videoen);
++    exec_add_hle(E_CDDA_CMD, hle_cdda_cmd);
 +    exec_add_hle(K_AFTER_PLAYER_START, hle_after_player_start);
 +    exec_add_hle(K_AFTER_USER, hle_after_user);
 +    return 0;
 +}
+diff --git a/src/cdda.c b/src/cdda.c
+new file mode 100644
+index 0000000..81d92c2
+--- /dev/null
++++ b/src/cdda.c
+@@ -0,0 +1,157 @@
++/*
++ * cdda.c — the Neo Geo CD's CD audio: play, pause and resume a disc track,
++ * resampled from 44.1 kHz and mixed into the YM2610's output.
++ *
++ * Commands come from the system ROM (cdbios.c) as the hardware's
++ * command/track pairs: the low two bits of the command are 0 play and
++ * repeat, 1 play once, 2 pause, 3 resume (bit 2 is a flag that does not
++ * change what plays); commands above 7 are ignored. The track is BCD.
++ * There is no seek time: a track starts at the next sample.
++ *
++ * The audio itself comes from the game's disc reader (ng_cd_disc_t), one
++ * 1/75 s frame (588 stereo samples) at a time.
++ */
++#include "ng_internal.h"
++#include <neogeorecomp/neogeo.h>
++#include <neogeorecomp/cpu.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++
++#define FRAME_SAMPLES 588
++#define CD_RATE 44100
++#define CACHE 4
++#define RAMP 128                       /* samples of fade in and out, ~2 ms */
++
++static const ng_cd_disc_t *s_disc;
++static int      s_gain = 256;          /* x/256: unity, as the disc was mastered */
++
++static int      s_track;               /* 0 = none */
++static uint32_t s_frames;              /* playable frames in s_track */
++static int      s_repeat, s_playing;
++static double   s_pos;                 /* position in CD samples */
++static int      s_ramp;                /* 0..RAMP: current fade level */
++static int      s_ramp_dir;            /* +1 fading in, -1 fading out */
++static struct { int cmd, track; } s_pending;   /* applied once a fade out ends */
++static int      s_has_pending;
++
++static struct { int track; uint32_t frame; int16_t s[FRAME_SAMPLES * 2]; } s_cache[CACHE];
++static uint8_t  s_warned[100];
++
++void cdda_set_disc(const ng_cd_disc_t *disc) {
++    s_disc = disc;
++    for (int i = 0; i < CACHE; i++) s_cache[i].track = 0;
++}
++
++void cdda_set_volume(int percent) {
++    s_gain = percent < 0 ? 0 : percent > 200 ? 512 : percent * 256 / 100;
++}
++
++void cdda_reset(void) {
++    s_track = 0; s_playing = 0; s_repeat = 0; s_pos = 0;
++    s_ramp = 0; s_ramp_dir = 0; s_has_pending = 0;
++}
++
++/* Sample `i` (0 = the first sample of the track's playable part), stereo. */
++static void sample(int64_t i, int32_t *l, int32_t *r) {
++    int64_t total = (int64_t)s_frames * FRAME_SAMPLES;
++    if (s_repeat && total) i = ((i % total) + total) % total;
++    if (i < 0 || i >= total) { *l = *r = 0; return; }
++    uint32_t frame = (uint32_t)(i / FRAME_SAMPLES);
++    int k = (int)(frame % CACHE);
++    if (s_cache[k].track != s_track || s_cache[k].frame != frame) {
++        s_cache[k].track = s_track;
++        s_cache[k].frame = frame;
++        if (s_disc->read_audio(s_disc->user, s_track, frame, s_cache[k].s))
++            memset(s_cache[k].s, 0, sizeof(s_cache[k].s));
++    }
++    const int16_t *p = s_cache[k].s + (i % FRAME_SAMPLES) * 2;
++    *l = p[0]; *r = p[1];
++}
++
++static void apply(int cmd, int track) {
++    switch (cmd & 3) {
++    case 0: case 1:
++        if (!s_disc || !s_disc->audio_frames) return;
++        {
++            uint32_t frames = s_disc->audio_frames(s_disc->user, track);
++            if (!frames) {
++                if (track < 100 && !s_warned[track]) {
++                    s_warned[track] = 1;
++                    fprintf(stderr, "[cdda] track %d is not an audio track on this disc\n", track);
++                }
++                return;
++            }
++            s_track = track; s_frames = frames; s_pos = 0;
++            s_repeat = !(cmd & 1);
++            s_playing = 1; s_ramp = 0; s_ramp_dir = 1;
++        }
++        break;
++    case 2:
++        s_playing = 0;
++        break;
++    case 3:
++        if (s_track) { s_playing = 1; s_ramp = 0; s_ramp_dir = 1; }
++        break;
++    }
++}
++
++void cdda_command(uint8_t cmd, uint8_t track_bcd) {
++    static int log = -1;
++    if (log < 0) log = getenv("NG_CDDA_LOG") != NULL;
++    if (log) fprintf(stderr, "[cdda] frame %llu: command %02X track %02X\n",
++                     (unsigned long long)(ng_cycles / NG_CLOCKS_PER_FRAME), cmd, track_bcd);
++    if (cmd > 7) return;
++    int track = (track_bcd >> 4) * 10 + (track_bcd & 15);
++    if ((cmd & 3) <= 1 && ((track_bcd >> 4) > 9 || (track_bcd & 15) > 9)) return;
++    if ((cmd & 3) == 3 && s_playing) return;
++    if (s_playing && s_ramp > 0) {          /* fade out what plays first */
++        s_pending.cmd = cmd; s_pending.track = track; s_has_pending = 1;
++        s_ramp_dir = -1;
++        return;
++    }
++    s_has_pending = 0;
++    apply(cmd, track);
++}
++
++/* Adds CD audio into `n` stereo samples at `rate`. */
++void cdda_mix(int16_t *out, size_t n, int rate) {
++    if (!s_disc) return;
++    const double step = (double)CD_RATE / rate;
++    for (size_t j = 0; j < n; j++) {
++        if (!s_playing) {
++            if (s_has_pending) { s_has_pending = 0; apply(s_pending.cmd, s_pending.track); }
++            if (!s_playing) continue;
++        }
++        int64_t i = (int64_t)s_pos;
++        double t = s_pos - (double)i;
++        int32_t l[4], r[4];
++        for (int k = 0; k < 4; k++) sample(i - 1 + k, &l[k], &r[k]);
++        /* 4-point cubic Hermite */
++        double t2 = t * t, t3 = t2 * t;
++        double c0 = -0.5 * t3 + t2 - 0.5 * t, c1 = 1.5 * t3 - 2.5 * t2 + 1.0;
++        double c2 = -1.5 * t3 + 2.0 * t2 + 0.5 * t, c3 = 0.5 * t3 - 0.5 * t2;
++        double sl = c0 * l[0] + c1 * l[1] + c2 * l[2] + c3 * l[3];
++        double sr = c0 * r[0] + c1 * r[1] + c2 * r[2] + c3 * r[3];
++        int g = s_gain * s_ramp / RAMP;
++        int32_t ol = out[j * 2] + (int32_t)(sl * g / 256.0);
++        int32_t orr = out[j * 2 + 1] + (int32_t)(sr * g / 256.0);
++        out[j * 2] = (int16_t)(ol < -32768 ? -32768 : ol > 32767 ? 32767 : ol);
++        out[j * 2 + 1] = (int16_t)(orr < -32768 ? -32768 : orr > 32767 ? 32767 : orr);
++
++        s_ramp += s_ramp_dir;
++        if (s_ramp >= RAMP) { s_ramp = RAMP; s_ramp_dir = 0; }
++        if (s_ramp <= 0 && s_ramp_dir < 0) {   /* faded out: stop, then any pending command */
++            s_ramp = 0; s_ramp_dir = 0; s_playing = 0;
++            continue;
++        }
++        s_pos += step;
++        double total = (double)s_frames * FRAME_SAMPLES;
++        if (s_pos >= total) {
++            if (s_repeat) s_pos -= total;
++            else { s_playing = 0; s_ramp = 0; }
++        }
++    }
++}
++
++int cdda_playing_track(void) { return s_playing ? s_track : 0; }
 diff --git a/src/exec.c b/src/exec.c
 index 1599c91..4cdffdc 100644
 --- a/src/exec.c
@@ -941,7 +1167,7 @@ index adf6bfd..7528760 100644
          break;
      case 0xE: break;   /* TIMERSTOP only matters on PAL boards */
 diff --git a/src/neogeo.c b/src/neogeo.c
-index 3d16236..3f30cc1 100644
+index 3d16236..c201aa7 100644
 --- a/src/neogeo.c
 +++ b/src/neogeo.c
 @@ -25,7 +25,8 @@ static uint32_t s_fb[NG_SCREEN_W * NG_SCREEN_H];
@@ -949,19 +1175,20 @@ index 3d16236..3f30cc1 100644
  typedef struct {
      const char *rom_path, *bios_path, *record, *input, *dump_misses, *bios_name, *wav;
 -    int headless, interp, verify, scale, mute;
-+    const char *game_path, *memcard;
++    const char *game_path, *memcard, *disc;
 +    int headless, interp, verify, scale, mute, country;
      long frames;
      struct { long frame; const char *path; } shots[MAX_SHOTS];
      int nshots;
-@@ -47,12 +48,17 @@ static void usage(const char *prog) {
+@@ -47,12 +48,18 @@ static void usage(const char *prog) {
          "  --dump-misses FILE    write interpreted entry points for the recompiler\n"
          "  --scale N             window scale (default 3)\n"
          "  --wav FILE            write the audio to a WAV file\n"
 -        "  --mute                no sound from the window\n", prog);
 +        "  --mute                no sound from the window\n"
 +        "Neo Geo CD games:\n"
-+        "  --game-path DIR       the disc's files: IPL.TXT and what it lists (default: game)\n"
++        "  --disc FILE           the disc image (CD audio needs it; the files come from it too)\n"
++        "  --game-path DIR       without --disc: IPL.TXT and the files it lists (default: game)\n"
 +        "  --country N           0 Japan, 1 USA, 2 Europe (default 0)\n"
 +        "  --memcard FILE        the memory card's contents, kept between runs\n", prog);
  }
@@ -973,17 +1200,18 @@ index 3d16236..3f30cc1 100644
      for (int i = 1; i < argc; i++) {
          const char *a = argv[i];
          const char *next = i + 1 < argc ? argv[i + 1] : NULL;
-@@ -69,6 +75,9 @@ static int parse_args(int argc, char **argv, options_t *o) {
+@@ -69,6 +76,10 @@ static int parse_args(int argc, char **argv, options_t *o) {
          else if (!strcmp(a, "--scale") && next) { o->scale = atoi(next); i++; }
          else if (!strcmp(a, "--wav") && next) { o->wav = next; i++; }
          else if (!strcmp(a, "--mute")) o->mute = 1;
 +        else if (!strcmp(a, "--game-path") && next) { o->game_path = next; i++; }
 +        else if (!strcmp(a, "--country") && next) { o->country = atoi(next); i++; }
 +        else if (!strcmp(a, "--memcard") && next) { o->memcard = next; i++; }
++        else if (!strcmp(a, "--disc") && next) { o->disc = next; i++; }
          else if (!strcmp(a, "--screenshot") && next) {
              const char *colon = strchr(next, ':');
              if (!colon || o->nshots == MAX_SHOTS) { usage(argv[0]); return -1; }
-@@ -184,7 +193,7 @@ static void run_frame(void) {
+@@ -184,7 +195,7 @@ static void run_frame(void) {
      audio_sync();
  }
  
@@ -992,7 +1220,7 @@ index 3d16236..3f30cc1 100644
      ng_cycles = 0;
      ng_frame_start = 0;
      bus_reset();
-@@ -193,8 +202,45 @@ static void power_on(void) {
+@@ -193,8 +204,47 @@ static void power_on(void) {
      video_set_fix_bios(1);
      audio_select_bios_rom(1);
      audio_reset();
@@ -1020,7 +1248,9 @@ index 3d16236..3f30cc1 100644
 +        script_input(frame, &in);
 +        io_set_inputs(&in);
 +        run_frame();
-+        platform_audio(samples, audio_take_samples(samples, 4096));
++        size_t n = audio_take_samples(samples, 4096);
++        if (cd) cdda_mix(samples, n, NG_AUDIO_RATE);
++        platform_audio(samples, n);
 +        for (int i = 0; i < o->nshots; i++)
 +            if (o->shots[i].frame == frame) {
 +                if (write_png(o->shots[i].path, s_fb, NG_SCREEN_W, NG_SCREEN_H))
@@ -1040,7 +1270,7 @@ index 3d16236..3f30cc1 100644
  }
  
  int ng_main(int argc, char **argv, const ng_game_t *game,
-@@ -230,7 +276,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -230,7 +280,7 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
          vroms[nv] = v;
      }
  
@@ -1049,7 +1279,7 @@ index 3d16236..3f30cc1 100644
      bus_init(&board);
      io_reset(1);
      video_load(crom, game->crom_size, srom, srom_sz, sfix, lo);
-@@ -238,37 +284,36 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
+@@ -238,37 +288,56 @@ int ng_main(int argc, char **argv, const ng_game_t *game,
      audio_init(m1, m1_sz, sm1, vroms, vsizes, nv);
      exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
      exec_set_verify(o.verify);
@@ -1088,10 +1318,14 @@ index 3d16236..3f30cc1 100644
 -                else
 -                    fprintf(stderr, "[neogeorecomp] frame %ld -> %s\n", frame, o.shots[i].path);
 -            }
-+    ng_cd_rams_t r;
-+    if (ng_cd_load(o.game_path, &r)) {
-+        fprintf(stderr, "error: cannot load the disc's files from %s\n", o.game_path);
-+        return 1;
++    static ng_cd_disc_t disc;
++    const ng_cd_disc_t *dp = NULL;
++    if (o.disc) {
++        if (!game->open_disc) { fprintf(stderr, "error: this build cannot read disc images\n"); return 1; }
++        if (game->open_disc(o.disc, &disc)) { fprintf(stderr, "error: cannot read the disc image %s\n", o.disc); return 1; }
++        dp = &disc;
++    } else {
++        fprintf(stderr, "[neogeorecomp] no --disc: files from %s, and no CD audio\n", o.game_path);
      }
 -    platform_frame(s_fb, &(ng_input_t){0});
 -
@@ -1101,6 +1335,20 @@ index 3d16236..3f30cc1 100644
 -    video_shutdown();
 -    audio_shutdown();
 -    return 0;
++    ng_cd_rams_t r;
++    if (ng_cd_load(o.game_path, dp, &r)) {
++        fprintf(stderr, "error: cannot load the disc's files from %s\n", o.disc ? o.disc : o.game_path);
++        return 1;
++    }
++    if (game->program_size && nfuncs &&
++        (r.prg_end != game->program_size || ng_crc32(r.prg, r.prg_end) != game->program_crc32)) {
++        fprintf(stderr, "error: this disc's program (%u bytes, CRC32 %08X) is not the one this build was "
++                        "recompiled from (%u bytes, %08X)\n", r.prg_end, ng_crc32(r.prg, r.prg_end),
++                game->program_size, game->program_crc32);
++        if (!o.interp) return 1;
++        fprintf(stderr, "[neogeorecomp] --interp: running it in the interpreter anyway\n");
++    }
++    cdda_set_disc(dp);
 +    static uint8_t bios[0x80000];
 +    cdbios_build_rom(bios, sizeof(bios));
 +    ng_board_t board = {r.prg, NG_CD_PRG_SIZE, bios, 0, 1};
@@ -1114,10 +1362,12 @@ index 3d16236..3f30cc1 100644
 +    exec_init(funcs, nfuncs, o.interp || nfuncs == 0);
 +    exec_set_verify(o.verify);
 +    if (cdbios_install(o.country, o.memcard)) return 1;
-+    return run(&o, game->name, game->title, nfuncs, 1);
++    int rc = run(&o, game->name, game->title, nfuncs, 1);
++    if (dp && disc.close) disc.close(disc.user);
++    return rc;
  }
 diff --git a/src/ng_internal.h b/src/ng_internal.h
-index 7031a9e..6059fb3 100644
+index 7031a9e..12f0d93 100644
 --- a/src/ng_internal.h
 +++ b/src/ng_internal.h
 @@ -24,7 +24,8 @@
@@ -1173,10 +1423,18 @@ index 7031a9e..6059fb3 100644
  void exec_reset(void);
  void exec_run(int64_t until);            /* run the 68000 until ng_cycles >= until */
  void exec_report(void);
-@@ -88,6 +96,10 @@ void exec_irq_changed(void);            /* an IRQ line changed (tell Musashi if
+@@ -88,6 +96,18 @@ void exec_irq_changed(void);            /* an IRQ line changed (tell Musashi if
  void exec_event_changed(int64_t at);    /* an event was scheduled; end the slice early if needed */
  extern uint64_t exec_native_blocks, exec_interp_instrs;
  
++/* ---- Neo Geo CD audio (cdda.c) ---- */
++void cdda_set_disc(const ng_cd_disc_t *disc);
++void cdda_set_volume(int percent);            /* 100 = unity (the default) */
++void cdda_reset(void);
++void cdda_command(uint8_t cmd, uint8_t track_bcd);
++void cdda_mix(int16_t *out, size_t n, int rate);
++int  cdda_playing_track(void);                /* 0 = silent */
++
 +/* ---- Neo Geo CD system ROM, high level (cdbios.c) ---- */
 +void cdbios_build_rom(uint8_t *rom, size_t size);   /* the stand-in image at $C00000 */
 +int  cdbios_install(int country, const char *card_path);   /* after the program is in RAM */
@@ -1185,10 +1443,10 @@ index 7031a9e..6059fb3 100644
  void platform_early_init(void);       /* crash reporting; call first */
  int  platform_init(const char *title, int scale, int headless, const char *record_path);
 diff --git a/src/romload.c b/src/romload.c
-index aa1708a..8ab5357 100644
+index aa1708a..3402f24 100644
 --- a/src/romload.c
 +++ b/src/romload.c
-@@ -47,6 +47,75 @@ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g) {
+@@ -47,6 +47,91 @@ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g) {
  
  /* C ROMs come in pairs holding bitplanes 0-1 and 2-3; the renderer wants
   * them byte-interleaved (even byte from the first file). */
@@ -1197,10 +1455,17 @@ index aa1708a..8ab5357 100644
 + * RAM (1 MB banks), FIX fix RAM, PCM ADPCM RAM (512 KB banks), Z80 Z80 RAM.
 + * Sprite and fix data are stored on the disc in the same layout as
 + * cartridge C ROMs (odd/even interleaved) and S ROMs. */
-+int ng_cd_load(const char *dir, ng_cd_rams_t *r) {
++static uint8_t *cd_file(const char *dir, const ng_cd_disc_t *disc, const char *name, size_t *size) {
++    if (!disc) return ng_read_file(dir, name, size);
++    uint8_t *data = disc->read_file(disc->user, name, size);
++    if (!data) fprintf(stderr, "error: %s is not on the disc\n", name);
++    return data;
++}
++
++int ng_cd_load(const char *dir, const ng_cd_disc_t *disc, ng_cd_rams_t *r) {
 +    memset(r, 0, sizeof(*r));
 +    size_t ipl_size;
-+    uint8_t *ipl = ng_read_file(dir, "IPL.TXT", &ipl_size);
++    uint8_t *ipl = cd_file(dir, disc, "IPL.TXT", &ipl_size);
 +    if (!ipl) return -1;
 +    r->prg = (uint8_t *)calloc(1, NG_CD_PRG_SIZE);
 +    r->spr = (uint8_t *)calloc(1, NG_CD_SPR_SIZE);
@@ -1239,7 +1504,7 @@ index aa1708a..8ab5357 100644
 +        else if (!strcmp(ext, "Z80")) { dst = r->z80; room = NG_CD_Z80_SIZE; at = offset; }
 +        else { fprintf(stderr, "error: IPL.TXT: %s: unsupported file type\n", name); rc = -1; break; }
 +        size_t size;
-+        uint8_t *data = ng_read_file(dir, name, &size);
++        uint8_t *data = cd_file(dir, disc, name, &size);
 +        if (!data) { rc = -1; break; }
 +        if (at > room || size > room - at) {
 +            fprintf(stderr, "error: IPL.TXT: %s (%zu bytes at $%X) does not fit\n", name, size, at);
@@ -1256,6 +1521,15 @@ index aa1708a..8ab5357 100644
 +    return rc;
 +}
 +
++uint32_t ng_crc32(const uint8_t *p, size_t n) {
++    uint32_t c = 0xFFFFFFFFu;
++    for (size_t i = 0; i < n; i++) {
++        c ^= p[i];
++        for (int k = 0; k < 8; k++) c = (c >> 1) ^ (0xEDB88320u & (0u - (c & 1)));
++    }
++    return ~c;
++}
++
 +void ng_cd_free(ng_cd_rams_t *r) {
 +    free(r->prg); free(r->spr); free(r->fix); free(r->pcm); free(r->z80);
 +    memset(r, 0, sizeof(*r));
@@ -1265,10 +1539,10 @@ index aa1708a..8ab5357 100644
      uint8_t *crom = (uint8_t *)calloc(1, g->crom_size);
      size_t at = 0;
 diff --git a/src/romload.h b/src/romload.h
-index 6ebaa9a..8a6453b 100644
+index 6ebaa9a..c6f288c 100644
 --- a/src/romload.h
 +++ b/src/romload.h
-@@ -9,4 +9,19 @@ void     ng_swap16(uint8_t *p, size_t n);
+@@ -9,4 +9,22 @@ void     ng_swap16(uint8_t *p, size_t n);
  uint8_t *ng_load_prom(const char *dir, const ng_game_t *g);   /* g->prom_size bytes, 68k order */
  uint8_t *ng_load_crom(const char *dir, const ng_game_t *g);   /* odd/even pairs interleaved */
  
@@ -1284,8 +1558,11 @@ index 6ebaa9a..8a6453b 100644
 +    uint32_t prg_end;                /* one past the highest program byte loaded */
 +} ng_cd_rams_t;
 +
-+int  ng_cd_load(const char *dir, ng_cd_rams_t *r);   /* 0 = loaded; messages on stderr */
++/* From `disc` if it is given, else from the folder `dir`. */
++int  ng_cd_load(const char *dir, const ng_cd_disc_t *disc, ng_cd_rams_t *r);   /* 0 = loaded */
 +void ng_cd_free(ng_cd_rams_t *r);
++
++uint32_t ng_crc32(const uint8_t *p, size_t n);
 +
  #endif
 diff --git a/src/video.c b/src/video.c
@@ -1397,10 +1674,10 @@ index 01c016d..f6d6376 100644
          break;
      }
 diff --git a/tools/m68krecomp/recomp.c b/tools/m68krecomp/recomp.c
-index fb42399..b5d76be 100644
+index fb42399..0bf2e72 100644
 --- a/tools/m68krecomp/recomp.c
 +++ b/tools/m68krecomp/recomp.c
-@@ -511,6 +511,40 @@ int ng_recomp_main(int argc, char **argv, const ng_game_t *game) {
+@@ -511,6 +511,55 @@ int ng_recomp_main(int argc, char **argv, const ng_game_t *game) {
      return generate(out, nfiles, game->name, scan_pointers);
  }
  
@@ -1408,25 +1685,30 @@ index fb42399..b5d76be 100644
 + * program RAM at $000000; the system ROM is high level, so it is not a
 + * region. Seeds: the program's own vectors and the header entry points. */
 +int ng_recomp_main_cd(int argc, char **argv, const ng_cd_game_t *game) {
-+    const char *game_path = "game", *out = "generated";
++    const char *game_path = "game", *out = "generated", *disc_path = NULL;
 +    const char *entries[16];
 +    int nentries = 0, nfiles = 16, scan_pointers = 1;
 +    for (int i = 1; i < argc; i++) {
 +        const char *a = argv[i], *next = i + 1 < argc ? argv[i + 1] : NULL;
 +        if (!strcmp(a, "--game-path") && next) { game_path = next; i++; }
++        else if (!strcmp(a, "--disc") && next && game->open_disc) { disc_path = next; i++; }
 +        else if (!strcmp(a, "--out") && next) { out = next; i++; }
 +        else if (!strcmp(a, "--files") && next) { nfiles = atoi(next); i++; }
 +        else if (!strcmp(a, "--no-pointer-scan")) scan_pointers = 0;
 +        else if (!strcmp(a, "--entries") && next && nentries < 16) { entries[nentries++] = next; i++; }
 +        else {
-+            fprintf(stderr, "usage: %s [--game-path DIR] [--out DIR] [--files N] [--entries FILE]...\n", argv[0]);
++            fprintf(stderr, "usage: %s [--disc IMAGE | --game-path DIR] [--out DIR] [--files N] [--entries FILE]...\n", argv[0]);
 +            return 2;
 +        }
 +    }
 +    if (nfiles < 1) nfiles = 1;
 +
++    ng_cd_disc_t disc;
++    if (disc_path && game->open_disc(disc_path, &disc)) { fprintf(stderr, "error: cannot read %s\n", disc_path); return 1; }
 +    ng_cd_rams_t r;
-+    if (ng_cd_load(game_path, &r)) { fprintf(stderr, "error: cannot load the disc's files from %s\n", game_path); return 1; }
++    int rc = ng_cd_load(game_path, disc_path ? &disc : NULL, &r);
++    if (disc_path && disc.close) disc.close(disc.user);
++    if (rc) { fprintf(stderr, "error: cannot load the disc's files from %s\n", disc_path ? disc_path : game_path); return 1; }
 +    uint32_t size = (r.prg_end + 0xFFFFu) & ~0xFFFFu;
 +    add_region("prg", 0x000000, size, r.prg);
 +
@@ -1435,7 +1717,17 @@ index fb42399..b5d76be 100644
 +    for (int v = 1; v < 64; v++) add_seed(rd32(v * 4));    /* system ROM targets fall outside: ignored */
 +    add_seed(0x122); add_seed(0x128); add_seed(0x12E); add_seed(0x134);
 +    for (int i = 0; i < nentries; i++) if (load_entries(entries[i])) return 1;
-+    return generate(out, nfiles, game->name, scan_pointers);
++    if (generate(out, nfiles, game->name, scan_pointers)) return 1;
++
++    /* What the code was made from, for the runtime to check. */
++    char tname[1024];
++    snprintf(tname, sizeof(tname), "%s/%srecomp_table.c", out, s_prefix);
++    FILE *t = fopen(tname, "a");
++    if (!t) { fprintf(stderr, "error: cannot write %s\n", tname); return 1; }
++    fprintf(t, "const uint32_t %sng_recomp_program_crc32 = 0x%08Xu;\nconst uint32_t %sng_recomp_program_size = %uu;\n",
++            s_prefix, ng_crc32(r.prg, r.prg_end), s_prefix, r.prg_end);
++    fclose(t);
++    return 0;
 +}
 +
  /* ---- raw images ----

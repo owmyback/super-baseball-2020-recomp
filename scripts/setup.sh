@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Fetches neogeorecomp at the revision this port is built on and applies our
-# patches (patches/): the Neo Geo CD board, the high-level CD BIOS, and a
-# Musashi MULS timing fix. Safe to run again: a patched tree is left alone.
+# Fetches what the build needs into third_party/: neogeorecomp at the
+# revision this port is built on, with our patches (patches/: the Neo Geo CD
+# board, the high-level CD BIOS and CD audio, a Musashi MULS timing fix), and
+# libchdr (reads CHD disc images). Safe to run again: done steps are skipped.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -38,3 +39,15 @@ else
     git -C "$dir/ext/musashi" apply "$muls"
     echo "musashi: MULS timing patch"
 fi
+
+chdr=$root/third_party/libchdr
+chdr_url=https://github.com/rtissera/libchdr.git
+chdr_rev=72db197125ab29f1ef3bec4066884ec0e10851c8
+if [ ! -d "$chdr/.git" ]; then
+    git clone --quiet "$chdr_url" "$chdr"
+fi
+if [ "$(git -C "$chdr" rev-parse HEAD)" != "$chdr_rev" ]; then
+    git -C "$chdr" rev-parse --quiet --verify "$chdr_rev^{commit}" > /dev/null || git -C "$chdr" fetch --quiet origin
+    git -C "$chdr" checkout --quiet "$chdr_rev"
+fi
+echo "libchdr: $chdr_rev"

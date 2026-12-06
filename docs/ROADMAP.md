@@ -50,17 +50,33 @@ Results:
 - 93 s of play runs in 1.7 s headless (3.2 s with `--verify`).
 - Sound effects and voices (YM2610 FM/ADPCM) already play; the music is CD audio (phase 2).
 
-## Phase 2 - sound
-The Z80 driver, ymfm and PCM RAM already work (phase 1). Left: CD audio, the 39 tracks from the
-disc, played on the `$FEF8` command/track pairs (play, loop, pause, resume); the extractor decodes
-the CHD's FLAC hunks, and `.cue`/`.bin` audio tracks.
+## Phase 2 - sound (done, 2026-12-06)
+- **Disc reader** (`src/disc.c`): `.chd` through libchdr (BSD-3; bundled LZMA, zlib, zstd and
+  FLAC), `.cue` with one or many `.bin` files (INDEX 00/01, MODE1/2048 or /2352, MOTOROLA), `.iso`.
+  Data files come from the ISO9660 root directory. The runtime (`--disc`) and the generator
+  (`-DSB2020_DISC`) both read the image, so nothing needs extracting; the generator records the
+  program's CRC32 and the runtime refuses any other program.
+- **CD audio** (toolkit `cdda.c`): command/track pairs as the hardware takes them (low two bits:
+  0 play and repeat, 1 play once, 2 pause, 3 resume; above 7 ignored; BCD track), cubic resampling
+  from 44.1 kHz into the YM2610's 55.5 kHz, 2 ms fades at starts and stops, unity gain (the disc is
+  mastered at about -10 dBFS peak).
+- **BIOS**: SYSTEM_IO picks the pair up from Z80 RAM (`$FEF8`, or the word at `$13A` per header
+  byte `$107`) and zeroes it, as the driver never does (our reading: the real ROM's handling is
+  undocumented). The direct call `$C0056A` works too, and `$10F6D9` (drive ready) is set.
+- Checked: the game asks for pause, track 5 once (intro), 7 repeating (menus), 3 once (play ball),
+  4 repeating (the game); CHD and CUE/BIN (Redump-style and single-BIN) give byte-identical audio
+  and the right data files; track starts and ends line up (pregap of track 2 skipped); no clipping
+  over 93 s of play.
+- Not exact, by design: interpreted and native runs can start a sound or track a frame apart,
+  because interrupts reach native code at block boundaries (screens and game logic still match).
 
 ## Phase 3 - platform (SDL3)
 - Window: any size, aspect-correct (4:3 by default; stretch as an option), full screen, HiDPI, VRR.
 - Input: SDL3 gamepads (Xbox, PlayStation, Switch Pro; hot-plug, two players), keyboard;
   remapping; on-screen prompts in the pad's own glyphs. The mouse drives menus (ours, and the
   settings overlay), not the game itself (decided 2026-12-06).
-- Settings file (`settings.ini`) shared with RecompLauncher's settings; logs; saves (memory card).
+- Settings file (`settings.ini`) shared with RecompLauncher's settings; logs; saves (memory card);
+  music and effects volume (`cdda_set_volume` is there for it).
 
 ## Phase 4 - renderer
 - A frame renderer from the sprite list (SCB1-4, fix map, palettes), GPU-drawn, pixel-identical to
@@ -81,8 +97,9 @@ fail. A setting: off (59.19/60) or on (display rate). Adds about one game frame 
   options.
 
 ## Phase 7 - release
-- Installer: `.chd` or `.cue`/`.bin` (libchdr), verified against the file SHA1s, extracted,
-  CD audio converted; recompile and build on the player's machine, as Backbreaker does.
+- Installer: takes the `.chd` or `.cue`/`.bin`, checks it (data file SHA-1s; in C, so no Python
+  needed), keeps it for the music, recompiles and builds on the player's machine, as Backbreaker
+  does.
 - `recomplauncher.json` with `inputs[].formats` for `.chd` and `.cue`; settings, saves, folders.
 - Linux AppImage and Windows zip; CI for both.
 
