@@ -69,7 +69,9 @@ static void build_achievements(void) {
     add(K_ACTION, I_BACK, "Back", "");
 }
 
-/* How to Play: the game's controls, checked in the game itself, naming player 1's own keys or pad
+/* How to Play: the game's controls, from its own controls screen (shown in the attract demo:
+ * offense A swing / back to base, B steal / advance, C bunt, D time; defense A pitch, throw /
+ * jump, B touch base / pickoff, D time) and tried in the game, naming player 1's own keys or pad
  * buttons (whichever was used last). {A} {B} {C} {D} {START}: the first key or button bound to
  * that control; {STICK}: the arrow keys or the stick; {MENU}: what opens this menu. */
 static const struct { const char *label, *value, *help; } k_howto[] = {
@@ -79,18 +81,18 @@ static const struct { const char *label, *value, *help; } k_howto[] = {
     { "Batting", "{A} swing, {C} bunt",
       "The {STICK} move your batter in the box. Press {A} to swing as the ball arrives. Hold {C} to "
       "square around and bunt. Each strike costs you $10; good hits earn money." },
-    { "Running", "{B} + direction",
-      "To steal, press {B} with the way to the next base, as the diamond in the corner shows it (up "
-      "for second) as the pitcher gets set. Safe earns money; thrown out costs $50." },
-    { "Pitching", "{A} pitch",
-      "Press {A} to pitch. While the ball is on its way, hold the {STICK} to bend it that way: "
-      "work the corners. Wait too long and your pitcher throws anyway." },
-    { "Fielding", "{STICK}",
-      "You play the fielder nearest the ball; the game picks him for you. Run him to it with the "
-      "{STICK} to catch it or pick it up. Catches earn $800, more for jumping and diving ones." },
-    { "Throwing", "{A} + direction",
-      "Hold a direction and press {A} to throw to that base, as the diamond in the corner shows "
-      "them: up second, right first, left third, down home." },
+    { "Running", "{B} go, {A} back",
+      "{B} with the way to the next base (as the diamond in the corner shows it: up for second) "
+      "sends a runner: steal as the pitcher gets set, or take a base on a hit. {A} sends him back." },
+    { "Pitching", "{A} pitch, {B} pickoff",
+      "Press {A} to pitch; while the ball flies, hold the {STICK} to bend it. Wait too long and "
+      "your pitcher throws anyway. {B} with a direction throws to that base to pick off a runner." },
+    { "Fielding", "{STICK}, {A} jump",
+      "You play the fielder nearest the ball; the game picks him. Run him to it with the {STICK}; "
+      "{A} jumps for a high one. Catches earn $800, jumping $1000, diving $1500." },
+    { "Throwing", "{A} throw, {B} touch",
+      "With the ball, hold a direction and press {A} to throw to that base: up second, right first, "
+      "left third, down home. {B} and a direction runs to that base to touch it." },
     { "Time out", "{D}",
       "Press {D} between pitches to send in a pinch hitter or pinch runner, or for Team Power-Up: "
       "spend your money on armour for your players, or rebuild one as a robot." },

@@ -1709,20 +1709,21 @@ index 95c3e41..4ad21fa 100644
  
  /* ---- PNG writer (stored deflate blocks; no zlib dependency) ---- */
 diff --git a/src/romload.c b/src/romload.c
-index aa1708a..faa74ba 100644
+index aa1708a..f2599a1 100644
 --- a/src/romload.c
 +++ b/src/romload.c
-@@ -47,6 +47,97 @@ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g) {
+@@ -47,6 +47,99 @@ uint8_t *ng_load_prom(const char *dir, const ng_game_t *g) {
  
  /* C ROMs come in pairs holding bitplanes 0-1 and 2-3; the renderer wants
   * them byte-interleaved (even byte from the first file). */
 +/* IPL.TXT: one "NAME.EXT,bank,offset" per line (offset in hex), ended by
 + * $1A. The extension says where a file goes: PRG program RAM, SPR sprite
 + * RAM (1 MB banks), FIX fix RAM, PCM ADPCM RAM (512 KB banks), Z80 Z80 RAM.
-+ * Fix data is stored on the disc as in an S ROM. Sprite data is the C ROM
-+ * pair interleaved, but with each pair of bytes the other way round (a
-+ * tile row's four bytes are bitplanes 2, 0, 3, 1, not 0, 2, 1, 3): it is
-+ * swapped back as it loads, for the renderer's C ROM decoder. */
++ * Fix data is stored on the disc as in an S ROM. Sprite data has the C ROM
++ * layout (128 bytes a tile, the right half first), but each tile row's four
++ * bytes hold bitplanes 1, 0, 3, 2 (as the NeoCD core reads them), where the
++ * renderer's C ROM decoder wants 0, 2, 1, 3: each row is put in that order
++ * as it loads. */
 +static uint8_t *cd_file(const char *dir, const ng_cd_disc_t *disc, const char *name, size_t *size) {
 +    if (!disc) return ng_read_file(dir, name, size);
 +    uint8_t *data = disc->read_file(disc->user, name, size);
@@ -1781,8 +1782,9 @@ index aa1708a..faa74ba 100644
 +        memcpy(dst + at, data, size);
 +        free(data);
 +        if (dst == r->spr)
-+            for (size_t i = 0; i + 1 < size; i += 2) {
-+                uint8_t t = dst[at + i]; dst[at + i] = dst[at + i + 1]; dst[at + i + 1] = t;
++            for (size_t i = 0; i + 3 < size; i += 4) {
++                uint8_t *q = dst + at + i, p1 = q[0], p0 = q[1], p3 = q[2], p2 = q[3];
++                q[0] = p0; q[1] = p2; q[2] = p1; q[3] = p3;
 +            }
 +        if (dst == r->prg && at + size > r->prg_end) r->prg_end = (uint32_t)(at + size);
 +        nfiles++;

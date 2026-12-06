@@ -64,12 +64,16 @@ from it at run time; a build refuses a disc whose program is not the one it was 
 | Start, Select | Enter, Backspace | Start (Menu, Options, +), Back (View, Share/Create, -) |
 | Menu | Esc | Guide (Xbox, PS, Home), or Back + Start together |
 
-How to play (also in the menu, *How to Play*, with your own keys or buttons; checked in the game):
+How to play (also in the menu, *How to Play*, with your own keys or buttons; from the game's own
+controls screen, and tried in the game):
 - **Batting**: the stick moves your batter in the box; A swings; hold C to bunt. A strike costs $10.
-- **Running**: B with the way to the next base (up for second), as the pitcher gets set, steals.
-- **Pitching**: A pitches; hold a direction while the ball flies to bend it that way.
-- **Fielding**: you play the fielder nearest the ball; run him to it. A and a direction throws to
-  that base (up second, right first, left third, down home).
+- **Running**: B with the way to the next base (up for second) sends a runner: a steal as the
+  pitcher gets set, or an extra base on a hit. A sends him back.
+- **Pitching**: A pitches; hold a direction while the ball flies to bend it that way. B and a
+  direction throws to that base (a pickoff).
+- **Fielding**: you play the fielder nearest the ball; run him to it, A to jump. With the ball, A
+  and a direction throws to that base (up second, right first, left third, down home); B and a
+  direction runs there to touch it.
 - **Time out**: D, between pitches: pinch hitter or runner, or Team Power-Up (armour, robots),
   paid for with the money good plays earn.
 

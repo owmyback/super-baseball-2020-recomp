@@ -43,10 +43,13 @@ neogeorecomp pinned in `third_party/` by `scripts/setup.sh`, our changes in `pat
 
 Results:
 - Attract mode (intro, title, demos) and Start -> mode select -> team select -> a game, all
-  headless. The disc's `.SPR` files are the C ROM pairs interleaved, but with each pair of bytes
-  the other way round; that went unseen (every sprite's colours picked from the wrong entries of
-  the right palette) until a player compared it with the hardware, after phase 7, and the loader
-  now swaps them (`patches/`).
+  headless. The disc's `.SPR` files have the C ROM layout, but each tile row's four bytes hold
+  bitplanes 1, 0, 3, 2 where a C ROM pair interleaved has 0, 2, 1, 3; that went unseen (every
+  sprite's colours picked from the wrong entries of the right palette) until a player compared
+  it with the hardware, after phase 7, and the loader now puts each row in order (`patches/`).
+  A first fix swapped byte pairs, which only got the colours that look the same either way right
+  (the score boxes); the field stayed wrong (grey base paths and ground, orange blocks) until
+  the order was read from the NeoCD core's sprite decoder.
 - `--verify`: 3.36M blocks over 93 s of play, 0 mismatches, cycles equal; 0 interpreted
   instructions and 0 uncovered entry points, so no profile seeds are needed yet.
 - `--interp` and native give identical frames (30 s of attract compared).
@@ -117,7 +120,8 @@ Done as follows:
   to the full mix); `--verify` still 0 mismatches.
 - Not yet exercised: full screen on a real display; Windows (built in phase 7's CI).
 - Sprite colours (fixed 2026-12-06): the `.SPR` byte order above. Checked against hardware
-  screenshots: the score boxes blue, the field's greens and the dirt, no square around the mound.
+  footage: the score boxes, the field (red foul ground, orange dirt and base paths, green grass),
+  the CYBER-EGG banner, the stadium map.
 - Memory card (checked 2026-12-06): *1P League* saves at every change of sides (`$3DE8` calls
   `$C1B6`; one slot for 1P, one for VS 2P): 256 bytes packed at `$104586` with the season's
   games-played and won/lost tables, both teams' money and player upgrades, and the game in
