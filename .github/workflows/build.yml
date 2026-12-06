@@ -71,7 +71,7 @@ jobs:
           [ "$rc" = 5 ] && grep -q '^wrong-input game ' <<<"$out"
           packaging/check_kit.sh linux "$root/usr/lib/super-baseball-2020-recomp"
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: linux
           path: |
@@ -110,7 +110,7 @@ jobs:
       - name: Check it
         run: packaging/check_kit.sh windows dist/windows/*-windows-x64/bundle
 
-      - uses: actions/upload-artifact@v5
+      - uses: actions/upload-artifact@v7
         with:
           name: windows
           path: dist/*.zip
@@ -125,7 +125,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/download-artifact@v5
+      - uses: actions/download-artifact@v8
         with:
           path: dist
           merge-multiple: true
