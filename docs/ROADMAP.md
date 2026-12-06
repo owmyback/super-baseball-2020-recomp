@@ -43,7 +43,10 @@ neogeorecomp pinned in `third_party/` by `scripts/setup.sh`, our changes in `pat
 
 Results:
 - Attract mode (intro, title, demos) and Start -> mode select -> team select -> a game, all
-  headless. The disc's `.SPR` files are in C ROM order as expected.
+  headless. The disc's `.SPR` files are the C ROM pairs interleaved, but with each pair of bytes
+  the other way round; that went unseen (every sprite's colours picked from the wrong entries of
+  the right palette) until a player compared it with the hardware, after phase 7, and the loader
+  now swaps them (`patches/`).
 - `--verify`: 3.36M blocks over 93 s of play, 0 mismatches, cycles equal; 0 interpreted
   instructions and 0 uncovered entry points, so no profile seeds are needed yet.
 - `--interp` and native give identical frames (30 s of attract compared).
@@ -113,6 +116,8 @@ Done as follows:
   scaling at 1920x1080; music and effects volume (0/0 is silent; music-only and effects-only add up
   to the full mix); `--verify` still 0 mismatches.
 - Not yet exercised: full screen on a real display; Windows (built in phase 7's CI).
+- Sprite colours (fixed 2026-12-06): the `.SPR` byte order above. Checked against hardware
+  screenshots: the score boxes blue, the field's greens and the dirt, no square around the mound.
 - Memory card (checked 2026-12-06): *1P League* saves at every change of sides (`$3DE8` calls
   `$C1B6`; one slot for 1P, one for VS 2P): 256 bytes packed at `$104586` with the season's
   games-played and won/lost tables, both teams' money and player upgrades, and the game in

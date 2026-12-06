@@ -28,7 +28,7 @@ heuristics, not something the recompilation gives by itself. See "Frame rate" be
 | File | Size | What it is | IPL.TXT target |
 |---|---|---|---|
 | `030_P1.PRG` | 512 KB | 68000 program + data | program RAM @ 0 |
-| `030_C1..C4.SPR` | 4 x 1 MB | sprite tiles (= C ROMs) | sprite RAM banks 0-3 |
+| `030_C1..C4.SPR` | 4 x 1 MB | sprite tiles (C ROM pairs interleaved, each byte pair swapped) | sprite RAM banks 0-3 |
 | `030_S1.FIX` | 128 KB | fix-layer tiles (= S ROM) | fix RAM |
 | `J_030.PCM` | 1 MB | ADPCM samples (= V ROM) | PCM RAM |
 | `SOUND3.Z80` | 65,200 B | Z80 sound driver (CD-specific) | Z80 RAM |
