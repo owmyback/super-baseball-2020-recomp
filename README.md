@@ -1,9 +1,31 @@
 # 2020 Super Baseball (Neo Geo CD) static recompilation
 
-Exploratory project to statically recompile *2020 Super Baseball* (SNK, Neo Geo CD, 1995) for
-native Linux and Windows, for RecompLauncher. Requires your own disc image (`.chd` or `.cue`/`.bin`);
-**no game data is in this repository**, and nothing derived from it (recompiled C, entry lists,
-extracted files, screenshots) is ever committed.
+A static recompilation of *2020 Super Baseball* (SNK, Neo Geo CD, 1995) for native Linux and
+Windows, made for RecompLauncher. It needs your own disc image; **no game data is in this
+repository or its releases**, and nothing derived from it (recompiled C, entry lists, extracted
+files, screenshots) is ever committed.
+
+## What you need
+- **The game**: a disc image of the Neo Geo CD version, made from your own disc: a `.chd`, or a
+  `.cue` with its `.bin` files. The arcade and home cartridge ROMs won't work. No BIOS or other
+  system files are needed.
+- **The version**: the Japanese release. It still plays in English by default: the Japanese disc
+  already has the game's English text, and the *Language* setting switches to Japanese. Other
+  versions aren't supported: setup checks the game's files on the disc and refuses a disc whose
+  files don't match. Any good copy of the Japanese disc works, whatever the format.
+- **Linux**: x86-64 with glibc 2.35 or newer (SteamOS, Ubuntu 22.04+, Debian 12+, Fedora, Arch).
+- **Windows**: Windows 10 (version 1903) or 11, x64.
+
+## Playing a release
+Download the AppImage (Linux; the tarball is the same thing as a folder) or the zip (Windows)
+from the [latest release](https://github.com/owmyback/super-baseball-2020-recomp/releases/latest),
+or install it with RecompLauncher, which asks for your disc image and builds the game as its
+setup step. Without the launcher, start `super-baseball-2020-recomp` (Windows:
+`super-baseball-2020-recomp.exe`, or drop the `.chd`/`.cue` on it): the first time it asks for
+your disc image, checks it, keeps a copy (the music is read from it) and builds the game with the
+compiler it carries, in a few seconds on a desktop PC. After that it just plays. Esc (or a pad's
+Guide button) opens the menu; *How to Play* there explains the controls with your own keys and
+buttons. Nothing of the game is in the download. `docs/release.md` has the details.
 
 ## Goals
 - Native Linux and Windows builds, installed and started from RecompLauncher.
@@ -17,28 +39,20 @@ extracted files, screenshots) is ever committed.
 - Achievements: our own set (the game has none), reported to RecompLauncher.
 
 ## Status
-Phases 1 to 6 done (`docs/ROADMAP.md`). The recompiled program runs on
+Version 0.1.0 is out: phases 1 to 7 done (`docs/ROADMAP.md`). The recompiled program runs on
 [neogeorecomp](https://github.com/sp00nznet/neogeorecomp) (MIT) with our Neo Geo CD board and
 high-level BIOS (`patches/`): attract mode, menus and games, with all of its sound (the YM2610's
 effects and voices, and the CD-audio music streamed from your disc image). No system files are
 needed. Every recompiled block checks out against the interpreter (`--verify`, 0 mismatches, equal
 cycle counts). It plays in an SDL3 window of any size or full screen, with Xbox, PlayStation and
 Switch pads (two players) or the keyboard, remappable, and a menu for the display, sound,
-controls and language (the game's own English text, or Japanese). The picture is drawn by our own frame renderer at up to 4x, so shrunk sprites (distant
-players) keep their detail; it matches the console's picture line for line at 1x. On a 120, 144
-or 240 Hz display it draws in-between frames, moving each object part of the way to its next
-place. 25 achievements of our own (`docs/achievements.md`) are reported to RecompLauncher and
-listed in the menu. Phase 7, the release, is built: a Linux AppImage (and tarball) and a Windows
-zip that build the game on the player's PC from their disc image, with RecompLauncher's
-`recomplauncher.json` and CI for both (`docs/release.md`).
-
-## Playing a release
-Download the AppImage (Linux) or the zip (Windows) from the releases, or install it with
-RecompLauncher, which asks for your disc image and builds the game as its setup step. Without the
-launcher, start `super-baseball-2020-recomp` (Windows: `super-baseball-2020-recomp.exe`, or drop
-the `.chd`/`.cue` on it): the first time it asks for your disc image, checks it, keeps a copy
-(the music is read from it) and builds the game in a few seconds with the compiler it carries.
-Nothing of the game is in the download. `docs/release.md` has the details.
+controls and language (the game's own English text, or Japanese). The picture is drawn by our
+own frame renderer at up to 4x, so shrunk sprites (distant players) keep their detail; it matches
+the console's picture line for line at 1x. On a 120, 144 or 240 Hz display it draws in-between
+frames, moving each object part of the way to its next place. 25 achievements of our own
+(`docs/achievements.md`) are reported to RecompLauncher and listed in the menu. The release is a
+Linux AppImage (and tarball) and a Windows zip that build the game on the player's PC from their
+disc image, with RecompLauncher's `recomplauncher.json` and CI for both (`docs/release.md`).
 
 ## Building from source (Linux)
 Needs git, CMake 3.20+, Ninja or make, a C/C++ compiler and SDL 3.2 or newer (Fedora: `SDL3-devel`;

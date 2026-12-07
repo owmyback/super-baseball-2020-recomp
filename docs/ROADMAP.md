@@ -255,7 +255,7 @@ Done as follows (`docs/achievements.md` has the list and the addresses):
 - Not done: Neo Geo isn't one of the spec's consoles yet (`ngcd` is our guess); purchases by the
   player were only checked through the computer's (the bot never had the money).
 
-## Phase 7 - release (built, 2026-12-06)
+## Phase 7 - release (done, 2026-12-06: v0.1.0)
 - Installer: takes the `.chd` or `.cue`/`.bin`, checks it (data file SHA-1s; in C, so no Python
   needed), keeps it for the music, recompiles and builds on the player's machine, as Backbreaker
   does.
