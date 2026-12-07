@@ -34,3 +34,15 @@ typedef struct {
 /* Fills jobs[] and returns 1; returns 0 for a ball that comes down behind the plate, where
  * the game's own plays are left as they are. */
 int coverage_assign(const cov_play_t *p, uint8_t jobs[COV_FIELDERS]);
+
+/* ---- during the play, once the batted ball is down and before anyone has it ---- */
+
+long coverage_dist(cov_pt a, cov_pt b);
+
+/* The pitcher, going for the ball, gives it up: it is out of the infield, or well past him. */
+int coverage_pitcher_back(cov_pt ball, cov_pt pitcher);
+
+/* A fielder on (or running to) his base leaves it for the ball: it is close, slow enough to get
+ * to (speed in 1/256 unit a frame), and nobody going for it is nearer (nearest_chaser: that
+ * fielder's distance to the ball, or -1 if nobody is going; one about as near counts as nearer). */
+int coverage_leave_base(cov_pt ball, long speed, cov_pt fielder, long nearest_chaser);

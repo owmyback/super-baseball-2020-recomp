@@ -4,7 +4,7 @@ Changes to how 2020 Super Baseball plays, built on the recompilation: fixes for 
 limits, and later a new look (name, teams, graphics, menus). This folder is the plan and, as each
 part is built, its code.
 
-Status (2026-12-07): **fix 1, stage 1 is built** (who goes for a batted ball and who covers which
+Status (2026-12-07): **fix 1, stages 1 and 2 are built** (who goes for a batted ball and who covers which
 base; `infield-coverage.md`): off by default, *Fielding: Improved* in the menu turns it on. Tested
 by rules and in bot-played games, not yet played by a person. Everything else is outline.
 
@@ -66,7 +66,7 @@ program, not yet confirmed in play.
 
 | # | Limit | What we know | The fix | Size |
 |---|---|---|---|---|
-| 1 | Fielders are sent by the ball's direction alone; basemen wait on their bags as a ball rolls by; the pitcher chases balls into the outfield | Read: ten fixed plays picked by direction (`infield-coverage.md`) | Assign fielders by where the ball lands, who is on base and who gets there first | Large; **stage 1 built** |
+| 1 | Fielders are sent by the ball's direction alone; basemen wait on their bags as a ball rolls by; the pitcher chases balls into the outfield | Read: ten fixed plays picked by direction (`infield-coverage.md`) | Assign fielders by where the ball lands, who is on base and who gets there first | Large; **stages 1 and 2 built** |
 | 2 | The player can't choose which fielder to run | Read: the nearest of the nine to the landing point at the hit (`$3096`), never changed | A switch button: the next nearest; the one left takes back his assignment | Medium |
 | 3 | A thrown ball is caught by any fielder in its path (the pitcher, most of all) | To map: the throw (`$C9B4`) and the catch test | Only the fielder thrown to catches it, and a cutoff man when one is called | Medium |
 | 4 | No infield fly rule | To map | Runners on first and second (or loaded), under two out, a fair fly an infielder can take: the batter is out, the runners need not go | Medium |

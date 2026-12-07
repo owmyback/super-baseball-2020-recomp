@@ -3,8 +3,8 @@
 Who goes for the ball and who covers which base. Setting: `fix_infield_coverage` (the menu's
 *Fielding: Original / Improved*, and RecompLauncher's).
 
-**Stage 1 is built** (2026-12-07): `coverage_logic.c` (the rules), `coverage.c` (the game's
-side), `tests/coverage_test.c`. Stages 2 and 3 are not.
+**Stages 1 and 2 are built** (2026-12-07): `coverage_logic.c` (the rules), `coverage.c` (the
+game's side), `tests/coverage_test.c`. Stage 3 (cutoffs, backing up) is not.
 
 "What the game does" was read from the program and then watched in headless games
 (`--cover-log`). Work RAM is A5-relative (A5 = `$108000`).
@@ -65,7 +65,7 @@ What goes wrong:
 2. **The first and third basemen go only for a ball on their line.** Anywhere else they run to
    their bags and stay, even as a ground ball passes beside them.
 3. **Jobs are given once.** A chaser the ball got by keeps running at it; a baseman stays on his
-   bag.
+   bag, and picks a ball up only if it comes within `$18` of him.
 4. **Nobody is a cutoff or backs up a throw.**
 5. **Runners are ignored**: the play is the same with the bases empty or loaded.
 6. **A fielder is left standing**: the second baseman on a ball to the first-base line, the
@@ -136,16 +136,41 @@ field by the same rules: the player's and the computer's.
 sent where, not how it feels to field. Pitchers are slow to first (about 210 frames from the
 mound; the first baseman is on his bag in 8), which is the game's own speed for that job.
 
+## Stage 2, as built: jobs change during the play
+
+From the moment the batted ball is down (`$10009A` bit 7) until a fielder has it (`$1043E8`, the
+fielder with the ball), checked once a frame:
+
+- **The pitcher gives up** a ball that is out of the infield (`$480` from the plate) or `$180`
+  further out than he is. He goes to cover first if nobody is, else back to his place: the game's
+  own "back to my base, or my place" (`$6A5C`), which every chaser runs when another fielder has
+  the ball.
+- **A fielder on his base, or running to it, goes for the ball** when it is within `$C0` of him
+  and slow (under 4 units a frame; fielders run 2 to 3.25), or within `$40` at any speed, and
+  nobody already going is as near. The game itself picks a ball up only within `$18` of a
+  fielder, which is how one could roll past a baseman's feet. He is sent as the game's message 10
+  sends its nearest fielder (job `$13`, with his base's bit cleared), and the nearest fielder
+  standing with nothing to do takes his base. The catcher stays home with a runner on third.
+
+After a fielder has had the ball the rest of the play is throws, and nothing more is changed.
+Hooks on the fielding side's other messages end the play for these rules.
+
+**Checked:** ten more cases in `tests/coverage_test.c`; six bot-played games (120,000 frames each,
+319 batted balls): 21 times a fielder left his base for the ball (the shortstop from third or
+second 9 times, the catcher 5, the pitcher from a base he was covering 4), once the pitcher gave
+a ball up; `--verify`, 0 mismatches. Each is a `stage 2:` line in `--cover-log`.
+
+**Not checked:** by a person. On a player's side a fielder going for the ball waits for the stick
+once he is near it, so the bot's games show who was sent, not that the ball was picked up sooner.
+
 ## Still to build
 
-**Stage 2: jobs given again as the play changes.** The same rules when the ball comes down, gets
-past its chaser, or is picked up. Today a pitcher who misses a ball hit back at him runs after it
-until another fielder has it. A baseman whose bag nobody is running to could leave it for a ball
-rolling by.
-
-**Stage 3: new jobs.** Cutoff and backing up need a "run to this point and wait" job. The
-cover-a-base routine (`$6B48`) already runs a fielder to a point (`+$48`/`+$4A`) and stops him;
-to work out: entering it with our own point, without it marking a base as covered.
+**Stage 3: cutoffs and backing up.** The job they need is in the game already: `$6A9C` runs a
+fielder to the point in his `+$48`/`+$4A` at his own speed and, within `$10` of it, goes on to the
+routine in his `+$20` (the game uses it to walk fielders back to their places, with `+$20` =
+`$6A34`, standing). To decide first, in play: a thrown ball is caught by any fielder in its path
+(fix 3), so a cutoff man on the line of a throw takes it whether the player wants him to or not.
+Backing up a base (behind it, off the line) has no such cost.
 
 **Fix 2 (choosing the fielder) sits on the same code**: message 10 (`$3096`) is where the nearest
 fielder is given the ball, and on a player's side the chasers are who the stick moves.

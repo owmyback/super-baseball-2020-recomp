@@ -66,6 +66,20 @@ int main(void) {
     play("between left and center", 0x560, 0x800, -900, -3400, 1700, 0, 0,   "stand home 1st 2nd 3rd ball ball ball -");
     play("chopped foul to the right", 0x727, 0xEF9, 2173, -901, -2354, 0, 0, "1st late ball stand 3rd 2nd - - ball");
     play("foul pop behind the plate", 0x6C0, 0xF80, -200, 300, 2500, 0, 0,   NULL);
+    /* during the play */
+    const cov_pt mound = { 0x700, 0xCF0 }, first = { 0x900, 0xD00 };
+#define CHECK(what, got, want) do { if ((got) != (want)) { s_fail++; printf("FAIL %s\n", what); } } while (0)
+    CHECK("the pitcher stays on a ball in front of him", coverage_pitcher_back((cov_pt){ 0x710, 0xD80 }, mound), 0);
+    CHECK("the pitcher stays on a ball just behind the mound", coverage_pitcher_back((cov_pt){ 0x720, 0xC40 }, mound), 0);
+    CHECK("the pitcher gives up a ball past second", coverage_pitcher_back((cov_pt){ 0x720, 0xA40 }, mound), 1);
+    CHECK("the pitcher gives up a ball well past him", coverage_pitcher_back((cov_pt){ 0x700, 0xD00 }, (cov_pt){ 0x700, 0xEC0 }), 1);
+    CHECK("a slow ball beside first: he goes", coverage_leave_base((cov_pt){ 0x8A0, 0xD30 }, 0x200, first, -1), 1);
+    CHECK("a fast ball beside first: he stays", coverage_leave_base((cov_pt){ 0x8A0, 0xD30 }, 0xF00, first, -1), 0);
+    CHECK("a fast ball at his feet: he goes", coverage_leave_base((cov_pt){ 0x8F0, 0xD20 }, 0xF00, first, -1), 1);
+    CHECK("a slow ball beside first, a chaser nearer: he stays", coverage_leave_base((cov_pt){ 0x8A0, 0xD30 }, 0x200, first, 0x30), 0);
+    CHECK("a slow ball beside first, a chaser further: he goes", coverage_leave_base((cov_pt){ 0x8A0, 0xD30 }, 0x200, first, 0x200), 1);
+    CHECK("a slow ball beside first, a chaser about as near: he stays", coverage_leave_base((cov_pt){ 0x8A0, 0xD30 }, 0x200, first, 0x90), 0);
+    CHECK("a slow ball far from first: he stays", coverage_leave_base((cov_pt){ 0x780, 0xD30 }, 0x200, first, -1), 0);
     if (s_fail) { printf("%d failed\n", s_fail); return 1; }
     printf("coverage: all plays as expected\n");
     return 0;

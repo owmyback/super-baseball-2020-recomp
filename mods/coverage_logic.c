@@ -19,6 +19,12 @@
  *      third; the catcher goes late, and stays with a runner on third); second baseman to
  *      first, shortstop to second (third is left open when its baseman charges).
  *
+ * During the play (stage 2), once the ball is down and until a fielder has it:
+ *
+ *   7. The pitcher gives up a ball that is out of the infield or well past him.
+ *   8. A fielder on his base goes for a ball that is close and slow, when nobody going for
+ *      it is nearer. (The game picks a ball up only within 0x18 of a fielder.)
+ *
  * All in whole numbers, so every build decides the same. */
 #include "coverage_logic.h"
 
@@ -35,6 +41,11 @@
 #define MOUND_RANGE     0x100   /* a pop-up this near the mound is the pitcher's */
 #define SLOW            0x600   /* a ball slower than this (1/256 unit a frame) is a roller */
 #define SLOW_DEPTH      0x300
+#define PAST            0x180   /* the pitcher gives up a ball this much further out than he is */
+#define BESIDE          0xC0    /* a fielder on his base goes for a ball this near, if it is slow */
+#define AT_HIS_FEET     0x40    /* ... or this near, whatever its speed */
+#define ROLLING         0x400   /* slow: a fielder runs 0x200 to 0x340 */
+#define ABOUT_AS_NEAR   0x40
 #define GAP             0x180   /* a second outfielder within this of the first's reach goes too */
 #define GAP_RANGE       0x280   /* ... if he is this near the path himself */
 
@@ -149,4 +160,18 @@ int coverage_assign(const cov_play_t *p, uint8_t jobs[COV_FIELDERS]) {
         else if (!taken[i] && i <= COV_SS) jobs[i] = COV_STAND;
     }
     return 1;
+}
+
+long coverage_dist(cov_pt a, cov_pt b) { return dist(a, b); }
+
+int coverage_pitcher_back(cov_pt ball, cov_pt pitcher) {
+    const cov_pt home = { HOME_X, HOME_Y };
+    long b = dist(ball, home);
+    return b > INFIELD_DEPTH || b > dist(pitcher, home) + PAST;
+}
+
+int coverage_leave_base(cov_pt ball, long speed, cov_pt fielder, long nearest_chaser) {
+    long d = dist(ball, fielder);
+    if (nearest_chaser >= 0 && nearest_chaser <= d + ABOUT_AS_NEAR) return 0;
+    return d <= AT_HIS_FEET || (d <= BESIDE && speed <= ROLLING);
 }
