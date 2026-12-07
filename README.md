@@ -172,6 +172,8 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
                  frames (`motion.c`); the achievements' rules (`ach_logic.c`), watching the game
                  for them (`achievements.c`) and the RecompLauncher channel (`launcher.c`); RAM
                  mapping tools for headless runs (`explore.c`)
+- `mods/`      - the plan for gameplay fixes and a new look, built on the recompilation
+                 (`mods/README.md`); nothing built yet
 - `achievements/` - `sb2020.json`, the list RecompLauncher hosts (`sb2020 --achievements-json`)
 - `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS, CD audio) and to
                  Musashi
