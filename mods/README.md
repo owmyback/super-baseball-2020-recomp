@@ -78,17 +78,17 @@ Order: 1 and 2 first (they are what a player meets on every ball in play), then 
 small wins, then 4, 7, 11, and the runners (5, 6) last, as the largest unknown.
 
 ## Later: a new look
-Not looked into yet; each needs its own outline.
+Graphics has its outline (`graphics.md`); the others are not looked into yet.
 
 - **Teams and names**: the game's text tables replaced when the program is loaded, from a text
   file the player or a mod supplies.
-- **Graphics**: the renderer already draws at up to 4x; replacement tiles drawn for that size,
-  by tile number, from files in a `mods` folder. New art is the mod author's own and can be
-  shared; nothing made from the disc's tiles can.
+- **Graphics**: better art for the field and the players, given to the renderer tile by tile:
+  `graphics.md`.
 - **Menus**: a front end of our own before the game's (mode, teams, rules), drawn by `src/menu.c`,
   that starts the game where the player chose.
 
 ## Layout
 - `README.md` - this outline
 - `infield-coverage.md` - fix 1: how the game sends its fielders now, and how it should
+- `graphics.md` - a better-looking field and players: the ways to get there, and what to build
 - `<name>.c` - each mod, as it is built
