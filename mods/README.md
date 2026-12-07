@@ -51,9 +51,10 @@ The launcher's `mods` entry (Thunderstore, GameBanana, loaders) and a `mods` fol
 Mods Folder* action are for files players add themselves. That fits the later data mods (teams,
 graphics), not these fixes.
 
+Decided (2026-12-07): **achievements count with fixes on.** Both sides play by the same rules,
+and `src/achievements.c` doesn't look at the settings.
+
 Open questions:
-- Achievements with fixes on: count, or only with the original rules? (Suggested: count, except
-  where a fix makes one easier; decide per fix.)
 - A save made with fixes on, loaded with them off: the save holds no fielding state, so it should
   just work. To check.
 - Two players: both sides get the same rules, from player 1's settings.
