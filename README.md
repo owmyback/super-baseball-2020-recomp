@@ -95,7 +95,7 @@ controls screen, and tried in the game):
   time, *Data load OK?* and *Yes* show that game's result and go on to the next one.
 
 The first pad is player 1, the second player 2; pads can come and go. In the menu (it pauses the
-game): language, display (window or full screen; picture shape 4:3 / square pixels / stretch; resolution;
+game): language, fielding, display (window or full screen; picture shape 4:3 / square pixels / stretch; resolution;
 shrunk sprites; filter; integer scaling; motion; speed; sync), sound (music and effects volume) and
 controls (up to four keys or buttons per control and player). Prompts name the buttons as your pad does. The
 mouse works in the menu, and opens it with a right click or the button that shows when it moves; the
@@ -105,6 +105,12 @@ Achievements: 25 of our own, listed with how to earn them in `docs/achievements.
 menu (*Achievements*: what you have, when you got it, and *Pop-ups* on or off). Only games against
 the computer count. Started from RecompLauncher, the game reports them to it and the launcher
 shows its own toast instead of the game's.
+
+Fielding: *Original* (default) is the game's own: one of ten set plays, picked by the direction
+the ball was hit in, so the pitcher chases balls into the outfield and a baseman can stand on his
+bag as a ball rolls by. *Improved* sends the fielders by where the ball comes down: the nearest
+infielder goes for it, the pitcher stays in the infield, and first base is always covered. It is
+the first of the fixes in `mods/README.md`, new and not much played yet; both sides field by it.
 
 Language: *English* (default) or *Japanese*. The game has both: it picks its language from the
 console's region, and shows English on overseas consoles (menus, team and player names, the
@@ -155,6 +161,9 @@ Useful runtime options: `--headless` (no window, as fast as it goes, none of you
 `tests/window_test.sh build DISC` drives the window, menu, pad and settings without a display
 (SDL's offscreen driver and a virtual pad; the test hooks are described in `src/window.c`), then
 runs as if on a 240 Hz display and checks the in-betweens' timing.
+`build/sb2020_coverage_test` checks the fielding rules on made-up plays; `--cover-fix` turns them
+on in a headless run and `--cover-log` prints each batted ball and what the fielders do
+(`mods/infield-coverage.md`).
 `build/sb2020_ach_test` (or `ctest --test-dir build`) checks the achievements' rules without the
 game; `--ach-log` shows what they see in a headless run, and `tools/launcher_stand_in.py` plays
 RecompLauncher's end of the channel (`docs/achievements.md`, "Testing").
@@ -172,8 +181,9 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
                  frames (`motion.c`); the achievements' rules (`ach_logic.c`), watching the game
                  for them (`achievements.c`) and the RecompLauncher channel (`launcher.c`); RAM
                  mapping tools for headless runs (`explore.c`)
-- `mods/`      - the plan for gameplay fixes and a new look, built on the recompilation
-                 (`mods/README.md`); nothing built yet
+- `mods/`      - gameplay fixes and a new look, built on the recompilation: the plan
+                 (`mods/README.md`) and the first fix, infield coverage (`coverage.c`,
+                 `coverage_logic.c`)
 - `achievements/` - `sb2020.json`, the list RecompLauncher hosts (`sb2020 --achievements-json`)
 - `patches/`   - our changes to neogeorecomp (Neo Geo CD board, high-level BIOS, CD audio) and to
                  Musashi
@@ -184,7 +194,8 @@ line of 5600 frames (`--render-check`; `--render-check-dump DIR`, `--render-shot
                  `licenses/`, `sources.sh`, READMEs
 - `recomplauncher.json` - RecompLauncher's description of the game: inputs, setup, settings, saves
 - `scripts/`   - `setup.sh`: fetches neogeorecomp and libchdr at pinned revisions, applies patches
-- `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`, `ach_test.c`
+- `tests/`     - input scripts for headless runs, `window_test.sh`, `render_test.sh`, `ach_test.c`,
+                 `coverage_test.c`
 - `docs/`      - `ROADMAP.md` (goals and phases), `feasibility.md` (the analysis),
                  `achievements.md` (the list, and how the game is watched for it), `release.md`
 - `tools/`     - `extract_disc.py` (the data files out of a CHD/CUE/ISO, SHA-1 checked),

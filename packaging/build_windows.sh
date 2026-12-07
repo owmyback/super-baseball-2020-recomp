@@ -87,7 +87,7 @@ cc -O1 -w -o $OUT/host/m68kmake third_party/neogeorecomp/ext/musashi/m68kmake.c
 cmake -S . -B $OUT/build -G Ninja -DCMAKE_TOOLCHAIN_FILE="$REPO/cmake/llvm-mingw.cmake" -DCMAKE_BUILD_TYPE=Release \
     -DCMAKE_CROSSCOMPILING_EMULATOR="$REPO/packaging/host_tool.sh;$REPO/$OUT/host" \
     -DSB2020_VERSION="$VERSION" -DSB2020_DISC= -DSB2020_GAME_DIR= >/dev/null
-ninja -C $OUT/build -j "$jobs" sb2020_kit $APP sb2020_ach_test >/dev/null
+ninja -C $OUT/build -j "$jobs" sb2020_kit $APP sb2020_ach_test sb2020_coverage_test >/dev/null
 cmake --install $OUT/build --component kit --prefix "$B/kit" >/dev/null
 install -m 755 $OUT/build/$APP.exe "$STAGE/"
 "$LM/bin/llvm-strip" "$STAGE/$APP.exe"

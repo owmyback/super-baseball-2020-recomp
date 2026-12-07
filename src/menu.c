@@ -1,5 +1,6 @@
 /* menu.c — the menu, messages and the mouse's menu button (see menu.h). */
 #include "menu.h"
+#include "coverage.h"
 #include "achievements.h"
 #include "input.h"
 #include "launcher.h"
@@ -36,7 +37,7 @@ static float s_left_arrow[MAX_ITEMS], s_arrow_w;   /* where each row's "<" is */
 enum {
     I_RESUME = 1, I_DISPLAY, I_SOUND, I_CTRL1, I_CTRL2, I_QUIT, I_BACK,
     I_WINDOW, I_SHAPE, I_FILTER, I_INTEGER, I_PACING, I_VSYNC, I_MUSIC, I_EFFECTS, I_DEFAULTS,
-    I_RESOLUTION, I_SHRINK, I_MOTION, I_LANGUAGE, I_ACHIEVEMENTS, I_POPUPS, I_HOWTO,
+    I_RESOLUTION, I_SHRINK, I_MOTION, I_LANGUAGE, I_ACHIEVEMENTS, I_POPUPS, I_HOWTO, I_FIELDING,
     I_BIND0 = 100, I_ACH0 = 200, I_INFO0 = 300
 };
 
@@ -166,6 +167,11 @@ static void build(void) {
         snprintf(add(K_CHOICE, I_LANGUAGE, "Language",
                      "The game's own text: English, as on overseas consoles, or the original Japanese. From the next screen.")->value,
                  160, "%s", c->language == LANG_JAPANESE ? "Japanese" : "English");
+        snprintf(add(K_CHOICE, I_FIELDING, "Fielding", coverage_on() ?
+                     "Fielders go by where the ball lands: the pitcher stays in the infield, the nearest "
+                     "infielder takes the ball and first base is always covered. From the next batted ball." :
+                     "The game's own fielding: one of ten set plays, picked by the ball's direction alone.")->value,
+                 160, "%s", coverage_on() ? "Improved" : "Original");
         add(K_ACTION, I_QUIT, "Quit Game", "Saves the settings and the memory card, and quits.");
         break;
     case P_DISPLAY: {
@@ -342,6 +348,12 @@ static void change(int dir) {
     case I_ACHIEVEMENTS: if (!dir) go(P_ACHIEVEMENTS); return;
     case I_POPUPS:
         settings_set_int("achievement_popups", !settings_get_int("achievement_popups", 1, 0, 1));
+        settings_save();
+        build();
+        return;
+    case I_FIELDING:
+        coverage_set(!coverage_on());
+        settings_set_int("fix_infield_coverage", coverage_on());
         settings_save();
         build();
         return;

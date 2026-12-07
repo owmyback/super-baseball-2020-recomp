@@ -69,8 +69,9 @@ mkdir -p "$APPDIR/usr/bin" "$B" dist
 say "the program and the runtime kit ($VERSION)"
 cmake -S . -B $OUT/build -G Ninja -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
     -DSB2020_VERSION="$VERSION" -DSB2020_DISC= -DSB2020_GAME_DIR= >/dev/null
-ninja -C $OUT/build -j "$jobs" sb2020_kit super-baseball-2020-recomp sb2020_ach_test >/dev/null
+ninja -C $OUT/build -j "$jobs" sb2020_kit super-baseball-2020-recomp sb2020_ach_test sb2020_coverage_test >/dev/null
 $OUT/build/sb2020_ach_test >/dev/null || die "the achievements' tests failed"
+$OUT/build/sb2020_coverage_test >/dev/null || die "the coverage rules' tests failed"
 cmake --install $OUT/build --component kit --prefix "$B/kit" >/dev/null
 install -m 755 $OUT/build/$APP "$APPDIR/usr/bin/"
 strip "$APPDIR/usr/bin/$APP"

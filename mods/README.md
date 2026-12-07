@@ -4,7 +4,9 @@ Changes to how 2020 Super Baseball plays, built on the recompilation: fixes for 
 limits, and later a new look (name, teams, graphics, menus). This folder is the plan and, as each
 part is built, its code.
 
-Status: **outline only, nothing built yet** (2026-12-07).
+Status (2026-12-07): **fix 1, stage 1 is built** (who goes for a batted ball and who covers which
+base; `infield-coverage.md`): off by default, *Fielding: Improved* in the menu turns it on. Tested
+by rules and in bot-played games, not yet played by a person. Everything else is outline.
 
 ## Rules
 - **The original stays the default.** Every change is a setting, off unless the player turns it
@@ -30,7 +32,7 @@ The game is the recompiled 68000 program, and the runtime can step in at any add
 
 Each mod is one C file here (`mods/<name>.c`) with an `init` that reads its setting and adds its
 hooks, built into the runtime by `CMakeLists.txt`, plus rules in pure C where they can be tested
-without the game, as `src/ach_logic.c` is.
+without the game, as `src/ach_logic.c` is. `coverage.c` and `coverage_logic.c` are the first.
 
 Finding the code: `tools/find_code.py` (capstone) for the program, and headless runs with
 `--snap`, `--poke`, `--bot` and `--ram-trace` (`src/explore.c`) to see what RAM does.
@@ -40,9 +42,10 @@ Finding the code: `tools/find_code.py` (capstone) for the program, and headless 
 Built into the release, switched in two places that share `settings.ini`:
 
 - **RecompLauncher**: a *Gameplay* group in `recomplauncher.json`'s `settings`, one choice per
-  fix (`fix_infield_coverage = 0|1`, ...), and one *Rules: Original / Improved* choice that sets
-  them all.
-- **The game's menu** (`src/menu.c`): the same list, with a line on what each changes.
+  fix (`fix_infield_coverage = 0|1`, there now), and later one *Rules: Original / Improved* choice
+  that sets them all.
+- **The game's menu** (`src/menu.c`): the same choices, with a line on what each changes
+  (*Fielding* is on the main page until there are enough for a page of their own).
 
 The launcher's `mods` entry (Thunderstore, GameBanana, loaders) and a `mods` folder with an *Open
 Mods Folder* action are for files players add themselves. That fits the later data mods (teams,
@@ -62,7 +65,7 @@ program, not yet confirmed in play.
 
 | # | Limit | What we know | The fix | Size |
 |---|---|---|---|---|
-| 1 | Fielders are sent by the ball's direction alone; basemen wait on their bags as a ball rolls by; the pitcher chases balls into the outfield | Read: ten fixed plays picked by direction (`infield-coverage.md`) | Assign fielders by where the ball lands, who is on base and who gets there first | Large; first |
+| 1 | Fielders are sent by the ball's direction alone; basemen wait on their bags as a ball rolls by; the pitcher chases balls into the outfield | Read: ten fixed plays picked by direction (`infield-coverage.md`) | Assign fielders by where the ball lands, who is on base and who gets there first | Large; **stage 1 built** |
 | 2 | The player can't choose which fielder to run | Read: the nearest of the nine to the landing point at the hit (`$3096`), never changed | A switch button: the next nearest; the one left takes back his assignment | Medium |
 | 3 | A thrown ball is caught by any fielder in its path (the pitcher, most of all) | To map: the throw (`$C9B4`) and the catch test | Only the fielder thrown to catches it, and a cutoff man when one is called | Medium |
 | 4 | No infield fly rule | To map | Runners on first and second (or loaded), under two out, a fair fly an infielder can take: the batter is out, the runners need not go | Medium |
@@ -91,4 +94,5 @@ Graphics has its outline (`graphics.md`); the others are not looked into yet.
 - `README.md` - this outline
 - `infield-coverage.md` - fix 1: how the game sends its fielders now, and how it should
 - `graphics.md` - a better-looking field and players: the ways to get there, and what to build
+- `coverage.c`, `coverage_logic.c` - fix 1: the game's side (hooks, `--cover-log`), and the rules
 - `<name>.c` - each mod, as it is built

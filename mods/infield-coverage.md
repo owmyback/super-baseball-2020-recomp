@@ -1,131 +1,158 @@
 # Infield coverage (fix 1)
 
-Who goes for the ball and who covers which base. Setting: `fix_infield_coverage`.
+Who goes for the ball and who covers which base. Setting: `fix_infield_coverage` (the menu's
+*Fielding: Original / Improved*, and RecompLauncher's).
 
-Everything under "What the game does" is read from the program (2026-12-07) and still to be
-confirmed in a headless run. Work RAM is A5-relative (A5 = `$108000`).
+**Stage 1 is built** (2026-12-07): `coverage_logic.c` (the rules), `coverage.c` (the game's
+side), `tests/coverage_test.c`. Stages 2 and 3 are not.
+
+"What the game does" was read from the program and then watched in headless games
+(`--cover-log`). Work RAM is A5-relative (A5 = `$108000`).
 
 ## What the game does
+
+**The field.** x to the right, y down the screen, `$100` a unit: home plate (`$700`, `$F00`),
+first (`$900`, `$D00`), second (`$700`, `$B00`), third (`$500`, `$D00`), the mound (`$700`,
+`$CF0`). The bases are `$2D4` apart. Places are signed: a long ball comes down past the top of
+the field, at a negative y.
 
 **The fielders.** Nine object pointers at `$10437C`, in scoring order: pitcher, catcher, first,
 second, third, shortstop, left, center, right. The ball's object is at `$104374`, the batter's at
 `$1043A0`. An object's first long is its state: the routine it runs each frame. Giving a fielder a
-job is storing a routine there.
+job is storing a routine there. `+$10`/`+$14` is his place.
+
+**Orders.** The fielding side takes messages from a queue (eight words at `$104364`), each handled
+by a routine from the table at `$2E34`: 1 sets the nine up from the lineup, 2 is a batted ball,
+4 a pitch, 5 sends them back to their places, 10 gives the ball to the nearest fielder.
 
 **The jobs.** A table of routines (`$3336` for a player's side, `$338A` for the computer's; they
 differ in the chase routines), indexed by a job number:
 
 | Job | What the fielder does |
 |---|---|
-| 0 | Keeps what he was doing (stays at his position) |
-| 1 | Chase: runs at the ball's landing point (`$100066`, `$10006A`, set when the ball is hit) |
-| 2, 3, 4, 5 | Cover first, second, third, home: runs to the base (coordinates at `$1043E`) at his own speed; on arrival sets the base's bit in `$1000A1` and bit 0 of his `+$35` |
+| 0 | Keeps what he was doing (waits at his place) |
+| 1 | Chase: runs to where the ball will first come down (`$100066`, `$10006A`, set at the hit), then, once it is down, at the ball itself |
+| 2, 3, 4, 5 | Cover first, second, third, home: runs to the base at his own speed; on arrival sets the base's bit in `$1000A1` and bit 0 of his `+$35`, and takes throws there |
 | `$11` | Stands where he is |
 | `$14` | Waits 32 frames, then chases (the catcher) |
 | 8 - `$10` | Each position's own waiting routine, between plays |
 
-**The play.** When the ball is hit, `$2F16` takes the distance and the direction from home plate
-to the landing point, and picks one of **ten fixed plays by the direction alone** (32 sectors;
-the table at `$2F80`). A play is nine job numbers, one a fielder, given out by `$3306`. Then, on a
-bunt (`$10009B` bit 2) or a ball that lands close to the plate, the catcher gets job `$14`.
+On a player's side every chaser runs by himself; when the ball is near one, the stick moves him
+(and any other chaser as near). So the chasers are the fielders a player gets to play.
 
-| Ball toward | Chase | First | Second | Third | Home | Standing |
-|---|---|---|---|---|---|---|
-| Right side | 1B, RF | P | SS | 3B | C | 2B |
-| Right-center | P, 2B, CF, RF | 1B | SS | 3B | C | |
-| Just right of the middle | P, 2B, CF | 1B | SS | 3B | C | |
-| The middle | P, SS, CF | 1B | 2B | 3B | C | |
-| Left-center | P, SS, CF, LF | 1B | 2B | 3B | C | |
-| Left side | 3B, LF | 1B | 2B | SS | C | P |
-| Behind the plate (four plays) | C, and LF, 3B, 1B or RF | 1B (2B) | 2B (SS) | 3B (SS) | P | |
+**The play.** When the ball is hit, message 2 (`$2F16`) takes the distance and the direction from
+home plate to where the ball will first come down, and picks one of **ten fixed plays by the
+direction alone**: 32 sectors of a full turn, counted from straight right, so 4 is the first-base
+line, 8 is over second and 12 the third-base line (the table at `$2F80`). A play is nine job
+numbers, one a fielder, given out by `$3306`. Then, on a bunt (`$10009B` bit 2) or a ball that
+comes down within `$40` of the plate, the catcher gets job `$14`.
 
-**The player's fielder.** `$3096` gives the fielder nearest the landing point to the player (or,
-for the computer, its own chase routine), once, at the hit.
+| Sectors | Ball toward | Chase | First | Second | Third | Home | Standing |
+|---|---|---|---|---|---|---|---|
+| 0 - 4 | The first-base line and the foul ground beyond | 1B, RF | P | SS | 3B | C | 2B |
+| 5 - 6 | Right field | P, 2B, CF, RF | 1B | SS | 3B | C | |
+| 7 | Just right of second | P, 2B, CF | 1B | SS | 3B | C | |
+| 8 | Just left of second | P, SS, CF | 1B | 2B | 3B | C | |
+| 9 - 10 | Left field | P, SS, CF, LF | 1B | 2B | 3B | C | |
+| 11 - 15 | The third-base line and the foul ground beyond | 3B, LF | 1B | 2B | SS | C | P |
+| 16 - 31 | Behind the plate (four plays) | C, and LF, 3B, 1B or RF | 1B (2B) | 2B (SS) | 3B (SS) | P | |
 
-So the game does cover bases, and its plays are sound for a ball that stays in the infield. What
-goes wrong:
+What goes wrong:
 
-1. **Depth is ignored.** The same play runs for a dribbler and for a drive to the wall. On a ball
-   to the outfield up the middle the pitcher is a chaser, and being nearest at the hit he can be
-   the player's fielder, all the way out.
-2. **Jobs are given once.** A baseman sent to his bag stays there while the ball rolls past him;
-   a chaser the ball got by keeps running at the landing point.
-3. **Nobody is a cutoff or backs up a throw.** With several chasers and the rest on bags, there is
-   no relay from the deep outfield and nobody behind a base.
-4. **Runners are ignored.** The play is the same with the bases empty or loaded: no double play
-   depth, and third is covered even when nobody can go there while a needed base goes short.
-5. **A fielder is left standing**: the second baseman on a ball to the right side, the pitcher on
-   one to the left.
-6. **Bunts**: the catcher goes late; first and third don't charge.
+1. **Depth is ignored.** The same play runs for a dribbler and for a drive to the wall. On any
+   ball between the lines the pitcher is a chaser: in four bot-played games he ran as far as
+   `$8D5` from the plate, past where the center fielder stands (`$800`).
+2. **The first and third basemen go only for a ball on their line.** Anywhere else they run to
+   their bags and stay, even as a ground ball passes beside them.
+3. **Jobs are given once.** A chaser the ball got by keeps running at it; a baseman stays on his
+   bag.
+4. **Nobody is a cutoff or backs up a throw.**
+5. **Runners are ignored**: the play is the same with the bases empty or loaded.
+6. **A fielder is left standing**: the second baseman on a ball to the first-base line, the
+   pitcher on one to the third-base line.
+7. **Bunts**: the catcher goes late; first and third don't charge.
 
 ## What it should do
 
-Inputs, all in RAM already: the landing point and whether the ball is on the ground or in the air
-(the ball's object: position `+$10`/`+$14`/`+$18`, speed `+$24`/`+$28`/`+$2C`), each fielder's
-position and speed, the runners (`$1000B2`), the outs (game task `+$42`), the bunt flag.
+The rules for the finished fix (stage 1 does those marked ✓):
 
-Rules, in order:
-
-1. **One fielder takes the ball**: whoever gets to it first, by distance over speed. The pitcher
-   only inside the infield; the catcher only near the plate. On a fly ball to the outfield, the
-   outfielder who can catch it; the next outfielder backs him up.
-2. **First base is always covered** when the batter runs: the first baseman; the pitcher when the
-   first baseman takes the ball or is drawn off; the second baseman on a bunt.
-3. **Home is the catcher's.** If he takes the ball, the pitcher covers home (the game does this).
-4. **Second and third** go to the nearest free infielder, bases a runner is forced to first:
-   - ball on the right side: shortstop second, third baseman third
-   - ball on the left side or to the pitcher: second baseman second; the shortstop takes third
-     when the third baseman took the ball, else backs up
+1. ✓ **One fielder takes the ball**: whoever is nearest its path. The pitcher only inside the
+   infield; the catcher only near the plate. An outfielder behind every ball; a second one for a
+   ball between two.
+2. ✓ **First base is always covered**: the first baseman; the pitcher when the first baseman
+   goes for the ball; the second baseman on a bunt.
+3. ✓ **Home is the catcher's.** If he goes for the ball behind the plate, the pitcher covers
+   home (the game does this).
+4. ✓ **Second and third** go to who is left: third to its baseman, else the shortstop; second to
+   the middle infielder away from the ball.
 5. **A ball to the outfield**: the middle infielder on the ball's side goes out as the cutoff,
    on the line from the ball to the base the throw is for, about halfway; the other covers second.
-   With a runner who can score, the first baseman is the cutoff for the throw home.
-6. **Whoever is left backs up** the base the throw is going to, the pitcher first: behind first on
-   an infield grounder with nobody on, behind third or home on an outfield hit with runners.
-7. **Bunt**: first and third charge with the pitcher; second baseman to first, shortstop to second
-   (to third with a runner on second, the third baseman holding).
-8. **A steal**: the shortstop covers second, the third baseman third (what the game does now:
-   to map).
+   With a runner who can score, the first baseman is the cutoff for the throw home. (Stage 1: the
+   nearest infielder runs out toward the ball, as the game's middle infielders did.)
+6. **Whoever is left backs up** the base the throw is going to, the pitcher first. (Stage 1: he
+   stands.)
+7. ✓ **Bunt**: pitcher, first and third charge (third holds with a runner on second or third; the
+   catcher goes late, and stays with a runner on third); second baseman to first, shortstop to
+   second.
+8. **A steal**: the shortstop covers second, the third baseman third (what the game does now: to
+   map).
 
-The same rules as a table for the common cases:
+## Stage 1, as built
 
-| Ball | Takes it | First | Second | Third | Home | Cutoff | Backs up |
-|---|---|---|---|---|---|---|---|
-| Grounder to first | 1B | P | SS | 3B | C | | 2B, RF |
-| Grounder to second | 2B | 1B | SS | 3B | C | | P, RF |
-| Grounder to short | SS | 1B | 2B | 3B | C | | P, LF or CF |
-| Grounder to third | 3B | 1B | 2B | SS | C | | P, LF |
-| Back to the pitcher | P | 1B | SS | 3B | C | | 2B |
-| Bunt | P, 1B or 3B | 2B | SS | 3B or SS | C | | |
-| Single to left | LF | 1B | 2B | 3B | C | SS | P, CF |
-| Single to center | CF | 1B | 2B or SS | 3B | C | SS or 2B | P, LF or RF |
-| Single to right | RF | 1B | SS | 3B | C | 2B | P, CF |
-| Deep, a runner scoring | nearest OF | - | the other middle infielder | 3B | C | middle infielder out, 1B in | P behind home |
-| Pop-up behind the plate | C | 1B | 2B | 3B | P | | |
+**The rules** (`coverage_logic.c`, whole numbers only, no game needed):
 
-## How to build it
+- The ball's **path** runs from where it first comes down, on along its line from the plate: far
+  for a ground ball (it was hit down, or comes down in front of the infielders), a little for a
+  fly. A fielder's **reach** is his distance to that path.
+- **Infield** (a ground ball, or a ball that comes down inside the infield): the infielder with
+  the least reach goes, and any other the ball passes within `$60` of. The pitcher goes only for
+  a slow roller, a ball that passes within `$60` of him, or a pop-up at the mound, and then a
+  middle infielder goes too, behind him.
+- **Over the infield**: the nearest infielder goes out toward the ball; the pitcher never.
+- **Outfield**: the outfielder with the least reach, and the next if the ball is between them.
+- **Bases** and **bunts**: rules 2, 3, 4 and 7 above.
+- A ball that comes down **behind the plate** keeps the game's own play.
 
-**Stage 1: the game's own jobs, chosen better.** A hook where `$2F16` hands out the play
-(`$2F5C`): `mods/coverage_logic.c` (pure C, tested without the game) takes the inputs above and
-returns nine job numbers, and the hook stores the routines as `$3306` would. No new routines; this
-alone ends the pitcher's runs into the outfield, the baseman left standing and the empty first
-base, and makes the play depend on depth and runners.
+**In the game** (`coverage.c`): hooks at `$2F16` (the fielders' routines as they were) and at
+`$2F60`, the instruction after the game's own play is given out. There the play is dealt again
+from the game's own table of routines, and `$2F16` returns without its change to the catcher's
+job. The setting is read at each batted ball, so the menu switches it during a game. Both sides
+field by the same rules: the player's and the computer's.
 
-**Stage 2: jobs given again as the play changes.** The same rules run again when the ball lands,
-gets past its chaser, or is picked up (the game re-deals jobs at those moments too: the callers of
-`$3306` and `$32DC`). A baseman whose bag nobody is running to may then leave it for a ball rolling
-by.
+**Checked:**
+- `tests/coverage_test.c` (`ctest`): 20 made-up plays, each with the nine jobs it should give, and
+  for every play one fielder on first and someone going for the ball.
+- Four bot-played games (`--bot 7`, `11`, `23`, `31`, 90,000 frames each, 180 batted balls) with
+  `--cover-fix --cover-log`: the pitcher's furthest from the plate is `$2E2` (the mound is at
+  `$210`, the bases `$2D4`); without the fix `$7A4` to `$8D5`. First base is covered on every
+  play. The games play on to the end of the run.
+- `--verify` with the fix on: 22 million blocks, 0 mismatches, equal cycles.
+- With the fix off the hooks change nothing: the same log and the same picture after 20,000
+  frames with them in place, and a headless run without the options has no hooks at all.
+- `tests/window_test.sh` switches *Fielding* to *Improved* in the menu and finds it in
+  `settings.ini`.
+
+**Not checked:** played by a person. The bot presses buttons at random, so these runs show who is
+sent where, not how it feels to field. Pitchers are slow to first (about 210 frames from the
+mound; the first baseman is on his bag in 8), which is the game's own speed for that job.
+
+## Still to build
+
+**Stage 2: jobs given again as the play changes.** The same rules when the ball comes down, gets
+past its chaser, or is picked up. Today a pitcher who misses a ball hit back at him runs after it
+until another fielder has it. A baseman whose bag nobody is running to could leave it for a ball
+rolling by.
 
 **Stage 3: new jobs.** Cutoff and backing up need a "run to this point and wait" job. The
 cover-a-base routine (`$6B48`) already runs a fielder to a point (`+$48`/`+$4A`) and stops him;
-to work out: entering it with our own point, without it marking a base as covered. Charging a
-bunt is a chase with an earlier start.
+to work out: entering it with our own point, without it marking a base as covered.
 
-**Fix 2 (choosing the fielder) sits on the same code**: `$3096` is where the player's fielder is
-picked, and a switch gives the old one back the job these rules have for him.
+**Fix 2 (choosing the fielder) sits on the same code**: message 10 (`$3096`) is where the nearest
+fielder is given the ball, and on a player's side the chasers are who the stick moves.
 
-## Checking it
-- `mods/coverage_logic.c` against a table of made-up plays (`tests/`), as `tests/ach_test.c` does
-  for the achievements.
-- Headless: `--bot` games with the fix on and a log line per play (ball, jobs given); every play
-  has a fielder on first, and the pitcher's furthest run stays inside the infield.
-- With the fix off, the play script's frames match today's exactly.
+## Trying it
+- In the game: the menu, *Fielding: Improved*. Or `fix_infield_coverage = 1` in `settings.ini`,
+  or RecompLauncher's *Fielding* setting.
+- Headless: `--cover-fix` turns it on; `--cover-log` prints each batted ball (where it comes down,
+  its speed, the runners), the jobs the game gave and the ones we gave, each fielder's change of
+  routine during the play, and how far the pitcher and the corner infielders got from the plate.

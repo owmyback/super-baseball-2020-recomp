@@ -13,6 +13,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "achievements.h"
+#include "coverage.h"
 #include "disc.h"
 #include "game.h"
 #include "log_file.h"
@@ -90,6 +91,7 @@ static void frame_observer(long frame, const uint32_t *fb, void *user) {
     render_check_frame(frame, fb);
     explore_observe(frame);
     achievements_frame(frame);
+    coverage_frame(frame);
 }
 
 /* An unlock's pop-up, unless the player turned them off */
@@ -116,7 +118,9 @@ int main(int argc, char **argv) {
                "  --achievements-json   print the achievements list RecompLauncher hosts, and quit\n"
                "  --ach-log             (headless) each game event the achievements see\n"
                "  --ach-human SIDE      (headless) count side 0 (visitors) or 1 (home) as the player's\n"
-               "  --ach-store FILE      (headless) keep the unlocks in FILE\n\n");
+               "  --ach-store FILE      (headless) keep the unlocks in FILE\n"
+               "  --cover-fix           (headless) infield coverage by our rules (mods/infield-coverage.md)\n"
+               "  --cover-log           (headless) each batted ball: the fielders' jobs and what they do\n\n");
         fflush(stdout);
         return run(n, args);
     }
@@ -124,10 +128,12 @@ int main(int argc, char **argv) {
     int checking = render_check_args(&n, args);
     explore_args(&n, args);
     achievements_args(&n, args);
+    coverage_args(&n, args);
     ng_set_frame_observer(frame_observer, NULL);
     if (has(n, args, "--headless")) {
         achievements_init(NULL, NULL);
         season_init();
+        coverage_init(0, 0);
         int rc = run(n, args);
         achievements_end();
         explore_end();
@@ -181,6 +187,7 @@ int main(int argc, char **argv) {
     snprintf(store, sizeof(store), "%s/achievements.txt", paths_user());
     achievements_init(store, achievement_toast);
     season_init();
+    coverage_init(settings_get_int("fix_infield_coverage", 0, 0, 1), 1);
     ng_set_window(window_get());
     int rc = run(n, args);
     achievements_end();
