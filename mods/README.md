@@ -74,7 +74,7 @@ program, not yet confirmed in play.
 | 6 | No lead-offs; a steal starts only as the pitcher delivers | In play: a steal goes "as the pitcher gets set". Lead-offs: to check | Lead-offs with a button, and pickoffs that can catch them | Large |
 | 7 | The computer's batters always swing for a straight, hard hit | To map | Aim by the batter's power and the runners: bunts, pulled and opposite-field hits | Medium |
 | 8 | A ball deep in the stands can stick there, for an inside-the-park home run | To reproduce (`--bot`, then `--poke` the ball) | Dead ball, ground-rule double | Small |
-| 9 | Runs above 99 wrap to 0 | Read: runs are one byte a side (game task `+$44`/`+$45`); the panel shows two digits. Whether the result reads the byte or the digits: to check | Three digits on the panel; the result from the real count | Small |
+| 9 | Runs above 99 wrap to 0 | In play (2026-12-07, the visitors' runs poked to 101 in the bottom of the 9th): the panel shows 1, but the game went on after the home side reached 3, so the result reads the real count (one byte a side, game task `+$44`/`+$45`). Only the panel is wrong | Three digits on the panel | Small |
 | 10 | Teams of different leagues only meet in the World Series | To map: team select | Any two teams in a single game | Small |
 | 11 | Fielding positions and the batting order can't be changed, only players replaced | To map: the lineup (`$2EC4` fills the nine fielders from a nine-byte list) | A lineup page in the time-out menu: swap positions, reorder | Medium |
 
