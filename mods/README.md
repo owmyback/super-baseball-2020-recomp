@@ -61,7 +61,7 @@ Open questions:
 - Two players: both sides get the same rules, from player 1's settings.
 
 ## The fixes
-The list is the well-known one for this game. It was written about several versions (it cites the
+The list is the well-known one for this game, plus what play has shown (12). It was written about several versions (it cites the
 SNES one), so each item is first checked on the Neo Geo CD game. "Read" means read from the
 program, not yet confirmed in play.
 
@@ -78,8 +78,10 @@ program, not yet confirmed in play.
 | 9 | Runs above 99 wrap to 0 | In play (2026-12-07, the visitors' runs poked to 101 in the bottom of the 9th): the panel shows 1, but the game went on after the home side reached 3, so the result reads the real count (one byte a side, game task `+$44`/`+$45`). Only the panel is wrong | Three digits on the panel | Small |
 | 10 | Teams of different leagues only meet in the World Series | To map: team select | Any two teams in a single game | Small |
 | 11 | Fielding positions and the batting order can't be changed, only players replaced | To map: the lineup (`$2EC4` fills the nine fielders from a nine-byte list) | A lineup page in the time-out menu: swap positions, reorder | Medium |
+| 12 | With the ball in play it is hard to see your fielders, most of all in the outfield: the view is a small piece of the field around the ball | From the maintainer's play (2026-12-07); not in the well-known list. Known: where all nine fielders, the runners and the ball are (`infield-coverage.md`). To map: the camera (what it follows, where its place is kept) and how the game builds the field's sprites | Cheapest first: (a) a radar, a small map of the whole field with fielders, runners and ball, drawn by the runtime, and markers at the screen's edge toward your fielders; (b) the camera looking ahead of the ball, toward where it comes down, so the fielder there is on screen sooner; (c) a real zoom out: the game builds sprites for one screen only, so a wider view means the runtime drawing the field from the game's own map and placing the players itself | (a) Medium, (b) Medium, (c) Large |
 
-Order: 1 and 2 first (they are what a player meets on every ball in play), then 3, 9, 8 and 10 as
+Order: 1 first (stages 1 and 2 done), then 3 (throws) and 12 (seeing the fielders), which are what
+a player meets on every ball in play; 2 with them, as it sits on the same code. Then 9, 8 and 10 as
 small wins, then 4, 7, 11, and the runners (5, 6) last, as the largest unknown.
 
 ## Later: a new look
