@@ -6,7 +6,8 @@ part is built, its code.
 
 Status (2026-12-07): **fix 1, stages 1 and 2 are built** (who goes for a batted ball and who covers which
 base; `infield-coverage.md`): off by default, *Fielding: Improved* in the menu turns it on. Tested
-by rules and in bot-played games, not yet played by a person. Everything else is outline.
+by rules and in bot-played games, and played by the maintainer (2026-12-07): both stages "felt
+improved". Everything else is outline.
 
 ## Rules
 - **The original stays the default.** Every change is a setting, off unless the player turns it
@@ -68,7 +69,7 @@ program, not yet confirmed in play.
 |---|---|---|---|---|
 | 1 | Fielders are sent by the ball's direction alone; basemen wait on their bags as a ball rolls by; the pitcher chases balls into the outfield | Read: ten fixed plays picked by direction (`infield-coverage.md`) | Assign fielders by where the ball lands, who is on base and who gets there first | Large; **stages 1 and 2 built** |
 | 2 | The player can't choose which fielder to run | Read: the nearest of the nine to the landing point at the hit (`$3096`), never changed | A switch button: the next nearest; the one left takes back his assignment | Medium |
-| 3 | A thrown ball is caught by any fielder in its path (the pitcher, most of all) | To map: the throw (`$C9B4`) and the catch test | Only the fielder thrown to catches it, and a cutoff man when one is called | Medium |
+| 3 | A thrown ball is caught by any fielder in its path (the pitcher, most of all) | Read, not yet watched in play: the ball's kind is the word at `$1000BE` (1 batted, 2 thrown, 4 pitched; a throw starts at `$5D9C`) and a thrown ball has the base it is for at `+$62`. A fielder takes a ball through one test, `$BE78` (within `$18` of him and under `$60` above), called from 18 places; a fielder on a base runs it for any ball, his own base's throw or not (`$6CB2`) | Only the fielder thrown to catches it, and a cutoff man when one is called: likely a hook on `$BE78` that says no to the others while the ball is a throw | Medium; next |
 | 4 | No infield fly rule | To map | Runners on first and second (or loaded), under two out, a fair fly an infielder can take: the batter is out, the runners need not go | Medium |
 | 5 | A runner who has touched the next base can't go back | To map: the runners' states (`$1000B2` has who is on and who is going) | Let him turn back, tagging the bases in reverse | Large |
 | 6 | No lead-offs; a steal starts only as the pitcher delivers | In play: a steal goes "as the pitcher gets set". Lead-offs: to check | Lead-offs with a button, and pickoffs that can catch them | Large |
